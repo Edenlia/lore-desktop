@@ -3,16 +3,22 @@
 
 import { createSlice, type PayloadAction } from "@reduxjs/toolkit";
 
+export type RemoteBranchScope = "mine" | "all";
+
 export interface BranchFilter {
   local: boolean;
   remote: boolean;
   archived: boolean;
+  // Listing every remote branch is slow on large repositories, so by default
+  // only the signed-in user's are listed.
+  remoteScope: RemoteBranchScope;
 }
 
 const DEFAULT_BRANCH_FILTER: BranchFilter = {
   local: true,
   remote: false,
   archived: false,
+  remoteScope: "mine",
 };
 
 // Saved state is user-editable, so a malformed filter falls back field by
@@ -20,7 +26,7 @@ const DEFAULT_BRANCH_FILTER: BranchFilter = {
 export function sanitizeBranchFilter(saved: unknown): BranchFilter {
   if (!saved || typeof saved !== "object") return DEFAULT_BRANCH_FILTER;
   const raw = saved as Record<string, unknown>;
-  const pick = (key: keyof BranchFilter) =>
+  const pick = (key: "local" | "remote" | "archived") =>
     typeof raw[key] === "boolean"
       ? (raw[key] as boolean)
       : DEFAULT_BRANCH_FILTER[key];
@@ -28,6 +34,10 @@ export function sanitizeBranchFilter(saved: unknown): BranchFilter {
     local: pick("local"),
     remote: pick("remote"),
     archived: pick("archived"),
+    remoteScope:
+      raw.remoteScope === "all" || raw.remoteScope === "mine"
+        ? raw.remoteScope
+        : DEFAULT_BRANCH_FILTER.remoteScope,
   };
   return filter.local || filter.remote || filter.archived
     ? filter

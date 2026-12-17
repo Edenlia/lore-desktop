@@ -12,13 +12,14 @@ import type { LoreBranchListEntryEventData } from "@lore-vcs/sdk/types/events";
 const ZERO_BRANCH_RE = /^0+$/;
 
 export function mapBranch(
-  entry: LoreBranchListEntryEventData,
+  entry: LoreBranchListEntryEventData & { source?: unknown },
   location: BranchLocation,
   isCurrent: boolean
 ): Branch {
-  const rawStack = Array.isArray(entry.stack) ? entry.stack : [];
+  const { source: _source, ...rest } = entry;
+  const rawStack = Array.isArray(rest.stack) ? rest.stack : [];
   const stack = rawStack.filter(
     (s) => s.branch.length > 0 && !ZERO_BRANCH_RE.test(s.branch)
   );
-  return { ...entry, location, isCurrent, stack };
+  return { ...rest, location, isCurrent, stack };
 }

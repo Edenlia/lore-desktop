@@ -99,7 +99,12 @@ function createTestStore(extraLocalBranches: string[] = []) {
       ...base,
       global: {
         ...base.global,
-        branchFilter: { local: true, remote: true, archived: false },
+        branchFilter: {
+          local: true,
+          remote: true,
+          archived: false,
+          remoteScope: "all",
+        },
       },
       repositories: {
         ...base.repositories,

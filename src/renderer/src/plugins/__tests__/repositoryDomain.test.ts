@@ -611,6 +611,58 @@ describe("repository domain — data selectors", () => {
           : entry.select(store.getState())
       ).toBe(false);
     });
+
+    it("[mine-scope] remoteBranchScope is 'mine' when remote on with scope mine", () => {
+      const store = makeStore();
+      seedRepository(store);
+      store.dispatch(setBranchFilter({ remote: true, remoteScope: "mine" }));
+      const entry = repository.data["repository.remoteBranchScope"];
+      const select = () =>
+        typeof entry === "function"
+          ? entry(store.getState())
+          : entry.select(store.getState());
+
+      expect(select()).toBe("mine");
+    });
+
+    it("[mine-scope] remoteBranchScope is 'all' when remote on with scope all", () => {
+      const store = makeStore();
+      seedRepository(store);
+      store.dispatch(setBranchFilter({ remote: true, remoteScope: "all" }));
+      const entry = repository.data["repository.remoteBranchScope"];
+      const select = () =>
+        typeof entry === "function"
+          ? entry(store.getState())
+          : entry.select(store.getState());
+
+      expect(select()).toBe("all");
+    });
+
+    it("[mine-scope] remoteBranchScope is null when Remote filter off", () => {
+      const store = makeStore();
+      seedRepository(store);
+      store.dispatch(setBranchFilter({ remote: false }));
+      const entry = repository.data["repository.remoteBranchScope"];
+      const select = () =>
+        typeof entry === "function"
+          ? entry(store.getState())
+          : entry.select(store.getState());
+
+      expect(select()).toBeNull();
+    });
+
+    it("[mine-scope] remoteBranchScope is null for a local-only repository", () => {
+      const store = makeStore();
+      seedLocalOnlyRepository(store);
+      store.dispatch(setBranchFilter({ remote: true, remoteScope: "all" }));
+      const entry = repository.data["repository.remoteBranchScope"];
+
+      expect(
+        typeof entry === "function"
+          ? entry(store.getState())
+          : entry.select(store.getState())
+      ).toBeNull();
+    });
   });
 
   it("branches stay undefined while the first remote listing is in flight", () => {

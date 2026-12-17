@@ -22,13 +22,14 @@ describe("branchFilterSelector", () => {
       local: true,
       remote: false,
       archived: false,
+      remoteScope: "mine",
     });
   });
 });
 
 describe("branchFilterSelector sanitizing", () => {
   it.each([
-    [{ local: false, remote: false, archived: false }],
+    [{ local: false, remote: false, archived: false, remoteScope: "mine" }],
     [null],
     [[]],
     ["x"],
@@ -37,13 +38,19 @@ describe("branchFilterSelector sanitizing", () => {
       local: true,
       remote: false,
       archived: false,
+      remoteScope: "mine",
     });
   });
 
   it("ignores non-boolean fields", () => {
     expect(
       branchFilterSelector(stateOf({ remote: "yes", archived: true }, null))
-    ).toEqual({ local: true, remote: false, archived: true });
+    ).toEqual({
+      local: true,
+      remote: false,
+      archived: true,
+      remoteScope: "mine",
+    });
   });
 });
 
@@ -51,12 +58,20 @@ describe("isRemoteBranchListingEnabledSelector", () => {
   it("is false when no repository is loaded", () => {
     expect(
       isRemoteBranchListingEnabledSelector(
-        stateOf({ local: true, remote: true, archived: false }, undefined)
+        stateOf(
+          { local: true, remote: true, archived: false, remoteScope: "mine" },
+          undefined
+        )
       )
     ).toBe(false);
   });
 
-  const on = { local: true, remote: true, archived: false };
+  const on = {
+    local: true,
+    remote: true,
+    archived: false,
+    remoteScope: "mine",
+  };
 
   it("is false while remote is off", () => {
     expect(
@@ -80,12 +95,22 @@ describe("isRemoteBranchListingEnabledSelector", () => {
 });
 
 describe("effectiveBranchFilterSelector", () => {
-  const saved = { local: false, remote: true, archived: true };
+  const saved = {
+    local: false,
+    remote: true,
+    archived: true,
+    remoteScope: "mine",
+  };
 
   it("keeps Local on whenever Remote is not in effect, so Archived never hides live branches", () => {
     expect(
       effectiveBranchFilterSelector(stateOf(saved, { isLocalOnly: true }))
-    ).toEqual({ local: true, remote: false, archived: true });
+    ).toEqual({
+      local: true,
+      remote: false,
+      archived: true,
+      remoteScope: "mine",
+    });
   });
 
   it("follows the saved filter while Remote is in effect", () => {

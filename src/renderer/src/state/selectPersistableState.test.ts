@@ -232,7 +232,7 @@ describe("selectPersistableState", () => {
     state.branches.list = {
       "repo-1": {
         local: { b1: entry, parent: { id: "parent", name: "parent" } },
-        remote: { b1: { ...entry, location: 1 } },
+        remote: { b1: { ...entry, location: 1, source: "mine" } },
         isListingBranches: false,
         hasCompletedBranchList: true,
       },
@@ -248,11 +248,39 @@ describe("selectPersistableState", () => {
     expect(persisted.remote.b1).toEqual({
       ...rest,
       location: 1,
+      source: "mine",
       stack: [{ branch: "parent", revision: "rev-1" }],
     });
     expect(persisted.hasCompletedBranchList).toBe(true);
     // The live slice keeps the whole chain.
     expect(state.branches.list["repo-1"].local.b1.stack).toHaveLength(3);
+  });
+
+  it("[mine-scope] saves only remote entries tagged mine", () => {
+    const state = stateWithRepo({ repositoryPath: "/repo", statusFiles: [] });
+    const remoteEntry = (id: string, source?: "mine" | "all") => ({
+      id,
+      name: id,
+      location: 1,
+      stack: [],
+      ...(source && { source }),
+    });
+    state.branches.list = {
+      "repo-1": {
+        local: {},
+        remote: {
+          a: remoteEntry("a", "mine"),
+          b: remoteEntry("b", "all"),
+          c: remoteEntry("c"),
+        },
+        lastFetchedBranchesIds: { local: [], remote: ["a", "b", "c"] },
+        isListingBranches: false,
+      },
+    } as unknown as RootState["branches"]["list"];
+
+    const persisted = selectPersistableState(state).branches.list["repo-1"];
+    expect(Object.keys(persisted.remote)).toEqual(["a"]);
+    expect(persisted.lastFetchedBranchesIds?.remote).toEqual(["a"]);
   });
 
   it("f26626-1: saves an empty stack for an entry that has none", () => {
@@ -339,11 +367,13 @@ describe("selectPersistableState", () => {
     ];
     const savedRemotely = {
       local: { C: { id: "C", name: "C", stack } },
-      remote: { B: { id: "B", name: "B", location: 1, stack: [] } },
+      remote: {
+        B: { id: "B", name: "B", location: 1, stack: [], source: "mine" },
+      },
     };
     const savedLocally = {
       local: { B: { id: "B", name: "B", stack: [] } },
-      remote: { C: { id: "C", name: "C", location: 1, stack } },
+      remote: { C: { id: "C", name: "C", location: 1, stack, source: "mine" } },
     };
 
     expect(

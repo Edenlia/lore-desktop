@@ -24,6 +24,8 @@ export interface RepositoryData {
   // False while the user's Remote filter is off or the repository is local-only;
   // `repository.branches` then holds local entries only.
   "repository.remoteBranchesEnabled": boolean;
+  // Scope of remote branches listed: "mine" (user's own) or "all". null while remote listing is off.
+  "repository.remoteBranchScope": "mine" | "all" | null;
   // undefined until local has listed and remote has settled; one entry per location.
   // Remote entries refresh on open, sync, reload, refreshBranches, or once a minute.
   "repository.branches": Branch[] | undefined;

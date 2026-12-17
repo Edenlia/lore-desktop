@@ -10,6 +10,7 @@ import {
 } from "@shared/reduxStateSlices";
 import { isEqual } from "radash";
 
+import type { StoredRemoteBranchEntry } from "./slices/branchesSlice";
 import type { SliceRepository } from "./slices/repositoriesSlice";
 import type { RootState } from "./store";
 import type { LoreBranchListEntryEventData } from "@lore-vcs/sdk/types/events";
@@ -86,6 +87,18 @@ export const trimBranchStacks = (
     ])
   );
 
+// Only the user's own remote branches are saved: the full list can run to
+// tens of thousands and is listed again only on request.
+const savedRemoteEntries = (
+  remote: Record<string, StoredRemoteBranchEntry>
+): Record<string, StoredRemoteBranchEntry> => {
+  const saved: Record<string, StoredRemoteBranchEntry> = Object.create(null);
+  for (const [id, entry] of Object.entries(remote)) {
+    if (entry.source === "mine") saved[id] = entry;
+  }
+  return saved;
+};
+
 // Session-only: restored stream ids would drop events or leave isListingBranches
 // stuck, and restored listStatus would claim listings that never ran.
 const stripBranchRepo = memoisePerEntry((repo: BranchRepo) => {
@@ -102,19 +115,22 @@ const stripBranchRepo = memoisePerEntry((repo: BranchRepo) => {
   const fetched = coreRepo.lastFetchedBranchesIds;
   const sorted = (ids: string[]) =>
     Array.isArray(ids) ? [...ids].sort() : ids;
+  const remote = savedRemoteEntries(coreRepo.remote);
   // Derived from this repo object alone, so memoising on it stays correct.
-  const savedIds = savedBranchIds(coreRepo.local, coreRepo.remote);
+  const savedIds = savedBranchIds(coreRepo.local, remote);
   return {
     ...coreRepo,
     local: trimBranchStacks(coreRepo.local, savedIds),
-    remote: trimBranchStacks(coreRepo.remote, savedIds),
+    remote: trimBranchStacks(remote, savedIds),
     // Readers only iterate these ids and test membership, but a relist can
     // return the same branches in another order; sorted, an unchanged relist
     // keeps the same saved form and is not written again.
     ...(fetched && {
       lastFetchedBranchesIds: {
         local: sorted(fetched.local),
-        remote: sorted(fetched.remote),
+        remote: Array.isArray(fetched.remote)
+          ? sorted(fetched.remote.filter((id) => Object.hasOwn(remote, id)))
+          : fetched.remote,
       },
     }),
   };

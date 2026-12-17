@@ -18,7 +18,10 @@ import {
   archivedBranchesLoadedSelector,
   archivedBranchesSelector,
 } from "@renderer/state/selectors/archivedBranchesSelector";
-import { isRemoteBranchListingEnabledSelector } from "@renderer/state/selectors/branchFilterSelector";
+import {
+  branchFilterSelector,
+  isRemoteBranchListingEnabledSelector,
+} from "@renderer/state/selectors/branchFilterSelector";
 import { currentRevisionSelector } from "@renderer/state/selectors/currentRevisionSelector";
 import { deriveRevisionTitle } from "@renderer/state/selectors/deriveRevisionTitle";
 import { lastLoadedRepositoryEnabledRemoteBranchesSelector } from "@renderer/state/selectors/lastLoadedRepositoryBranchesSelectedFileSelector";
@@ -128,6 +131,11 @@ const selectCurrentUser = createSelector(
   (user): { id: string; name: string } | null =>
     typeof user?.id === "string" && typeof user.name === "string" ? user : null
 );
+
+const selectRemoteBranchScope = (state: RootState): "mine" | "all" | null => {
+  if (!isRemoteBranchListingEnabledSelector(state)) return null;
+  return branchFilterSelector(state).remoteScope;
+};
 
 // ---------------------------------------------------------------------------
 // Data selectors — branch count / names backed by shared selectors
@@ -625,6 +633,7 @@ export const repository = defineRendererDomain({
       ensure: ensureArchivedBranches,
     },
     "repository.remoteBranchesEnabled": isRemoteBranchListingEnabledSelector,
+    "repository.remoteBranchScope": selectRemoteBranchScope,
     "repository.branches": {
       select: selectBranches,
       ensure: (host: RendererCommandHost) => {

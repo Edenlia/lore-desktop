@@ -51,6 +51,7 @@ import type {
   Disposable,
   PluginData,
   PluginCommandsNamespace,
+  PluginEvents,
   Branch,
   Revision,
   StreamHandle,
@@ -61,6 +62,7 @@ import type {
 export interface HostIpcProviderDeps {
   data: Pick<PluginData, "get" | "on">;
   commands: Pick<PluginCommandsNamespace, "call" | "stream">;
+  events?: Pick<PluginEvents, "on">;
   log(level: string, args: unknown[]): void;
 }
 
@@ -92,6 +94,14 @@ export class HostIpcProvider implements IIpcProvider {
   private personalReadySub: Disposable | null = null;
   private remoteEnabledSub: Disposable | null = null;
   private lastRemoteEnabled: boolean | undefined;
+  private remoteScopeSub: Disposable | null = null;
+  private lastRemoteScope: "mine" | "all" | null | undefined;
+  private branchesUpdatedSub: Disposable | null = null;
+  // After a scope change the host list gate stays open from the old scope's
+  // listing, so the new scope's first batch is no complete baseline; wait for
+  // its listing to settle (branches.updated) before diffing again.
+  private awaitingScopeListing = false;
+  private latestBranches: Branch[] | undefined;
   // Current (synced) revision subscription driving the branchSynced seed's
   // freshness. Created in init(), torn down in dispose(). Its emit dedups
   // against lastSeededRevision.
@@ -281,12 +291,29 @@ export class HostIpcProvider implements IIpcProvider {
       }
     );
 
-    // The host flushes the flag and the list in one pass, in an order set by
-    // app-wide subscription history. Diffing a microtask later lets the flag
-    // reset the baseline first either way. The replay inside on() stays sync.
+    this.remoteScopeSub = this.deps.data.on(
+      "repository.remoteBranchScope",
+      (scope: "mine" | "all" | null) => {
+        if (this.disposed) return;
+        const previous = this.lastRemoteScope;
+        const changed = previous !== undefined && previous !== scope;
+        this.lastRemoteScope = scope;
+        if (!changed) return;
+        this.branchSetSync?.resetBaseline();
+        // Only Mine <-> All keeps the gate open; turning Remote on closes it,
+        // and turning it off lists nothing remote, so no settle would arrive.
+        this.awaitingScopeListing =
+          !!this.deps.events && previous !== null && scope !== null;
+      }
+    );
+
+    // The host flushes the flag, the scope, and the list in one pass, in an
+    // order set by app-wide subscription history. Diffing a microtask later
+    // lets the flag and scope reset the baseline first either way. The replay
+    // inside on() stays sync.
     let replaying = true;
     const syncBranches = (branches: Branch[] | undefined) => {
-      if (this.disposed) return;
+      if (this.disposed || this.awaitingScopeListing) return;
       try {
         this.branchSetSync?.sync(branches);
       } catch (err) {
@@ -296,12 +323,24 @@ export class HostIpcProvider implements IIpcProvider {
     this.branchesSub = this.deps.data.on(
       "repository.branches",
       (branches: Branch[] | undefined) => {
+        this.latestBranches = branches;
         for (const b of branches ?? []) this.setCategory(b.id, b.category);
         if (replaying) syncBranches(branches);
         else queueMicrotask(() => syncBranches(branches));
       }
     );
     replaying = false;
+
+    this.branchesUpdatedSub =
+      this.deps.events?.on("branches.updated", (payloads) => {
+        if (!payloads.some((p) => p.location === "remote")) return;
+        // The settled list's data flush may still be queued; read it after.
+        queueMicrotask(() => {
+          if (!this.awaitingScopeListing) return;
+          this.awaitingScopeListing = false;
+          syncBranches(this.latestBranches);
+        });
+      }) ?? null;
 
     // The host list omits personal branches; merge-bridge lookups need their
     // category after they are gone.
@@ -477,6 +516,10 @@ export class HostIpcProvider implements IIpcProvider {
     this.personalReadySub = null;
     this.remoteEnabledSub?.dispose();
     this.remoteEnabledSub = null;
+    this.remoteScopeSub?.dispose();
+    this.remoteScopeSub = null;
+    this.branchesUpdatedSub?.dispose();
+    this.branchesUpdatedSub = null;
     this.currentRevisionSub?.dispose();
     this.currentRevisionSub = null;
     // branchSetSync.dispose() clears its poll timers and latches its own

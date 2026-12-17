@@ -108,6 +108,7 @@ describe("restorePersistedState", () => {
       local: true,
       remote: false,
       archived: false,
+      remoteScope: "mine",
     });
   });
 

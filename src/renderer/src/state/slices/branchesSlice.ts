@@ -9,7 +9,10 @@ import {
   original,
   prepareAutoBatched,
 } from "@reduxjs/toolkit";
-import { BRANCH_LIST_SPLIT_ENABLED } from "@renderer/utils/branchListScope";
+import {
+  BRANCH_LIST_SPLIT_ENABLED,
+  REMOTE_LISTING_DEFERRED,
+} from "@renderer/utils/branchListScope";
 import { isEqual } from "radash";
 
 import { setBranchFilter } from "./globalSlice";
@@ -44,6 +47,14 @@ import type { CorrelatedEvent, CorrelatedEvents } from "@shared/invoke";
 // that omit it, and an archived one is ignored by listings that still return it.
 export const REMOTE_GRACE_MS = 120_000;
 
+// Which remote listing last returned an entry: "mine" lists only the signed-in
+// user's branches, so its END must not prune entries only "all" vouches for.
+export type RemoteBranchSource = "mine" | "all";
+
+export type StoredRemoteBranchEntry = LoreBranchListEntryEventData & {
+  source?: RemoteBranchSource;
+};
+
 export interface BranchListStatus {
   listing: boolean;
   completedOnce: boolean;
@@ -56,7 +67,7 @@ export interface IInitialStateType {
   list: {
     [repositoryId: string]: {
       local: Record<string, LoreBranchListEntryEventData>;
-      remote: Record<string, LoreBranchListEntryEventData>;
+      remote: Record<string, StoredRemoteBranchEntry>;
       isListingBranches: boolean;
       // A complete list has been stored at least once for this repo. Consumers
       // (repository.branches) report "not loaded yet" until it's set, so a cold
@@ -94,6 +105,9 @@ export interface IInitialStateType {
       // A complete list was saved from an earlier session, so its remote half is the
       // last good one and consumers needn't wait for a fresh listing. Session-only.
       savedRemoteListIsBaseline?: boolean;
+      // User id -> when the "mine" listing overflowed its limits for them, so
+      // later ones list everything and keep only theirs until a retry is due.
+      mineListingFallbackSince?: Record<string, number>;
     };
   };
   selectedBranchId: string | null;
@@ -179,6 +193,18 @@ function isFromPendingBranchList(
   return !BRANCH_LIST_SPLIT_ENABLED || !scope || scope === eventLocation;
 }
 
+const SCOPE_SWITCH_OWNER = "scope-switch";
+
+function remoteEntrySource(
+  metadata: BranchListMetadata,
+  entry: LoreBranchListEntryEventData
+): RemoteBranchSource {
+  if (metadata.remoteSource === "mine") return "mine";
+  return metadata.currentUserId && entry.creator === metadata.currentUserId
+    ? "mine"
+    : "all";
+}
+
 function newBranchListStatus(): BranchListStatus {
   return { listing: false, completedOnce: false, error: null, listedAt: null };
 }
@@ -204,9 +230,23 @@ function markRecentRemote(repo: BranchListRepoState, id: string) {
 
 function copyToRemote(
   repo: BranchListRepoState,
-  entry: LoreBranchListEntryEventData
+  entry: LoreBranchListEntryEventData,
+  currentUserId?: string
 ) {
-  repo.remote[entry.id] = { ...entry, location: LoreBranchLocation.REMOTE };
+  // Only "mine" entries are saved, so the user's own pushed branch is tagged
+  // to survive a restart. With no known user an existing tag is kept.
+  let source: RemoteBranchSource | undefined;
+  if (currentUserId) {
+    source = entry.creator === currentUserId ? "mine" : undefined;
+  } else {
+    source = (repo.remote[entry.id] as StoredRemoteBranchEntry | undefined)
+      ?.source;
+  }
+  repo.remote[entry.id] = {
+    ...entry,
+    location: LoreBranchLocation.REMOTE,
+    ...(source ? { source } : {}),
+  };
   markRecentRemote(repo, entry.id);
   // A re-push after archive + restore must not stay hidden by the archive.
   delete repo.recentlyArchivedRemoteIds?.[entry.id];
@@ -404,11 +444,15 @@ const branchesSlice = createSlice({
           const previous = (
             isDraft(locationMap) ? original(locationMap) : locationMap
           )?.[branchId];
-          if (
-            !isArchivedStale &&
-            (!previous || !isEqual(previous, event.data))
-          ) {
-            branchesList[loc][branchId] = event.data;
+          const next =
+            loc === "remote" && metadata.remoteSource
+              ? {
+                  ...event.data,
+                  source: remoteEntrySource(metadata, event.data),
+                }
+              : event.data;
+          if (!isArchivedStale && (!previous || !isEqual(previous, next))) {
+            branchesList[loc][branchId] = next;
           }
           const seenKey = `${loc}:${branchId}`;
           if (!seen[seenKey]) {
@@ -489,9 +533,18 @@ const branchesSlice = createSlice({
           }
         }
 
+        const keepsFullListEntries =
+          loc === "remote" && metadata.remoteSource === "mine";
         // Remove branches not fetched this round
         Object.keys(branchesList[loc]).forEach((id) => {
           if (fetched[id]) return;
+          if (
+            keepsFullListEntries &&
+            (branchesList.remote[id] as StoredRemoteBranchEntry).source ===
+              "all"
+          ) {
+            return;
+          }
           const addedAt = recent?.[id];
           if (
             addedAt !== undefined &&
@@ -505,6 +558,41 @@ const branchesSlice = createSlice({
 
         return state;
       },
+    },
+    // A Mine END keeps full-listing entries (All may still be selected), so a
+    // full listing run for want of a signed-in user is dropped here once Mine lists.
+    remoteFullListingEntriesDropped: (
+      state,
+      action: PayloadAction<{ repositoryId: string }>
+    ) => {
+      const repo = state.list[action.payload.repositoryId];
+      if (!repo) return;
+      for (const [id, entry] of Object.entries(repo.remote)) {
+        if ((entry as StoredRemoteBranchEntry).source === "all") {
+          delete repo.remote[id];
+        }
+      }
+    },
+    mineListingFallbackRecorded: (
+      state,
+      action: PayloadAction<{
+        repositoryId: string;
+        userId: string;
+        // null once the "mine" listing fits its limits again.
+        since: number | null;
+      }>
+    ) => {
+      const { repositoryId, userId, since } = action.payload;
+      const repo = state.list[repositoryId];
+      if (!repo) return;
+      if (since === null) {
+        if (repo.mineListingFallbackSince) {
+          delete repo.mineListingFallbackSince[userId];
+        }
+        return;
+      }
+      repo.mineListingFallbackSince ??= Object.create(null);
+      repo.mineListingFallbackSince![userId] = since;
     },
     setSwitchingBranch: (state, action: PayloadAction<boolean>) => {
       state.isSwitchingBranch = action.payload;
@@ -543,6 +631,20 @@ const branchesSlice = createSlice({
       delete state.lookupFailedAt?.[action.payload.repositoryId];
     });
     builder.addCase(setBranchFilter, (state, action) => {
+      if (action.payload.remoteScope === "mine") {
+        for (const repo of Object.values(state.list)) {
+          // A cancelled full listing keeps streaming until the mine listing
+          // starts; disowning it now drops its late events.
+          if (repo.branchListCommandIds?.remote) {
+            repo.branchListCommandIds.remote = SCOPE_SWITCH_OWNER;
+          }
+          for (const [id, entry] of Object.entries(repo.remote)) {
+            if ((entry as StoredRemoteBranchEntry).source === "all") {
+              delete repo.remote[id];
+            }
+          }
+        }
+      }
       if (!action.payload.remote) return;
       // A remote half saved while Remote was off was never listed; it must not
       // pass for a settled baseline until a remote listing runs this session.
@@ -683,6 +785,14 @@ const branchesSlice = createSlice({
         // The remote request returns at once with the split off; the combined
         // local stream's END is what records remote data.
         if (!BRANCH_LIST_SPLIT_ENABLED && loc === "remote") return;
+        // Listed nothing (no signed-in user yet); the listing that runs once
+        // the user is known settles the remote half.
+        if (
+          loreBranchList.fulfilled.match(action) &&
+          action.payload === REMOTE_LISTING_DEFERRED
+        ) {
+          return;
+        }
         // A cancelled stream's list is partial; opening the gate on it is the
         // same bad baseline. The next trigger refetches.
         if (
@@ -868,7 +978,9 @@ const branchesSlice = createSlice({
         ? Object.values(repo.local).find((b) => b.name === branchName)
         : repo.local[state.selectedBranchId ?? ""];
 
-      if (localBranch) copyToRemote(repo, localBranch);
+      if (localBranch) {
+        copyToRemote(repo, localBranch, action.payload?.currentUserId);
+      }
     });
     builder.addMatcher(loreBranchPush.rejected.match, (state) => {
       state.isPushingBranch = false;
@@ -923,6 +1035,8 @@ export const {
   loreBranchListBegin,
   loreBranchListEntries,
   loreBranchListEnd,
+  mineListingFallbackRecorded,
+  remoteFullListingEntriesDropped,
   setSwitchingBranch,
   setMergingBranch,
   postWriteStatusReadVerified,

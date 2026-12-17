@@ -206,8 +206,8 @@ describe("runMigrations", () => {
               parent,
             },
             remote: {
-              b1: { id: "b1", name: "feature/x", stack: chain },
-              b2: { id: "b2", name: "no-stack" },
+              b1: { id: "b1", name: "feature/x", stack: chain, source: "mine" },
+              b2: { id: "b2", name: "no-stack", source: "mine" },
             },
             isListingBranches: false,
             hasCompletedBranchList: true,
@@ -240,8 +240,13 @@ describe("runMigrations", () => {
           parent,
         },
         remote: {
-          b1: { id: "b1", name: "feature/x", stack: [chain[0]] },
-          b2: { id: "b2", name: "no-stack", stack: [] },
+          b1: {
+            id: "b1",
+            name: "feature/x",
+            stack: [chain[0]],
+            source: "mine",
+          },
+          b2: { id: "b2", name: "no-stack", stack: [], source: "mine" },
         },
         isListingBranches: false,
         hasCompletedBranchList: true,

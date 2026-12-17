@@ -9,6 +9,7 @@ import {
 
 import { loreBranchInfoRefresh } from "../actions/loreBranchInfoRefresh";
 import { loreBranchList } from "../actions/loreBranchList";
+import { loreRemoteBranchListMine } from "../actions/loreRemoteBranchListMine";
 import { branchFilterSelector } from "../selectors/branchFilterSelector";
 import { repositoryIsLocalOnlySelector } from "../selectors/repositoryIsLocalOnlySelector";
 
@@ -26,6 +27,8 @@ export type BranchListTrigger =
   | "sync"
   | "manual"
   | "remoteEnabled"
+  | "scopeAll"
+  | "scopeMine"
   | "view";
 
 export type RefreshMode = "force" | "throttled" | "none";
@@ -33,6 +36,10 @@ export type RefreshMode = "force" | "throttled" | "none";
 export interface BranchListRefreshRule {
   local: RefreshMode;
   remote: RefreshMode;
+  // With the Remote scope on All, when this trigger lists every remote branch;
+  // otherwise it lists only the user's own, so opening a repository never
+  // streams the whole server list.
+  fullRemote?: "always" | "onBranchesPage";
 }
 
 const LOCAL_ONLY_CHANGE: BranchListRefreshRule = {
@@ -47,14 +54,21 @@ const RULES: Record<BranchListTrigger, BranchListRefreshRule> = {
   create: LOCAL_ONLY_CHANGE,
   archive: LOCAL_ONLY_CHANGE,
   push: LOCAL_ONLY_CHANGE,
-  sync: { local: "force", remote: "force" },
-  manual: { local: "force", remote: "force" },
+  sync: { local: "force", remote: "force", fullRemote: "always" },
+  manual: { local: "force", remote: "force", fullRemote: "always" },
   // With the split off the remote half rides the combined local listing.
   remoteEnabled: {
     local: BRANCH_LIST_SPLIT_ENABLED ? "none" : "force",
     remote: "force",
+    fullRemote: "always",
   },
-  view: { local: "throttled", remote: "throttled" },
+  scopeAll: { local: "none", remote: "force", fullRemote: "always" },
+  scopeMine: { local: "none", remote: "force" },
+  view: {
+    local: "throttled",
+    remote: "throttled",
+    fullRemote: "onBranchesPage",
+  },
 };
 
 export function branchListRefreshRule(
@@ -112,17 +126,24 @@ export function dispatchBranchListRefresh(
     userRequested?: boolean;
     // Ref of the operation every listing of this refresh runs for.
     operation?: string;
+    // Issued by the Branches page, which lists every remote branch on All.
+    onBranchesPage?: boolean;
   } = {}
 ): Promise<unknown> {
   // A thunk so the Remote-filter check reads current state in this one place.
-  const { operation, userRequested, ...localOpts } = opts;
+  const { operation, userRequested, onBranchesPage, ...localOpts } = opts;
   return dispatch((_dispatch, getState) => {
     const state = getState();
     // Judged by the target repo's path, not the loaded one: a commit can land
     // in a repo that is no longer the loaded one.
+    const filter = branchFilterSelector(state);
     const remoteEnabled =
-      branchFilterSelector(state).remote &&
+      filter.remote &&
       !repositoryIsLocalOnlySelector(state, repository.repositoryPath);
+    const listsAllRemote =
+      filter.remoteScope === "all" &&
+      (rule.fullRemote === "always" ||
+        (rule.fullRemote === "onBranchesPage" && !!onBranchesPage));
 
     // Remote fails routinely offline or signed out: deferred, silent toast here;
     // remoteBranchesAlertMiddleware owns its one failure banner.
@@ -131,21 +152,35 @@ export function dispatchBranchListRefresh(
       const mode = rule[location];
       if (mode === "none") continue;
       if (location === "remote" && !remoteEnabled) continue;
-      const inFlightKey = `${repository.repositoryPath}\0${location}`;
+      const locationKey = `${repository.repositoryPath}\0${location}`;
+      const allRemoteKey = `${locationKey}\0all`;
+      const inFlightKey =
+        location === "local"
+          ? locationKey
+          : `${locationKey}\0${listsAllRemote ? "all" : "mine"}`;
       const launch = () => {
+        const args = {
+          repositoryId: repository.id,
+          path: repository.repositoryPath,
+          force: mode === "force",
+          ...(operation && { operation }),
+          ...(userRequested && { userRequested }),
+        };
         const listing = Promise.resolve(
           dispatch(
-            loreBranchList({
-              repositoryId: repository.id,
-              path: repository.repositoryPath,
-              location,
-              force: mode === "force",
-              ...(location === "local"
-                ? localOpts
-                : { showDeferredProgress: true }),
-              ...(operation && { operation }),
-              ...(userRequested && { userRequested }),
-            })
+            location === "local"
+              ? loreBranchList({ ...args, location, ...localOpts })
+              : listsAllRemote
+                ? loreBranchList({
+                    ...args,
+                    location,
+                    remoteScope: "all",
+                    showDeferredProgress: true,
+                  })
+                : loreRemoteBranchListMine({
+                    ...args,
+                    showDeferredProgress: true,
+                  })
           )
         );
         inFlightListings[inFlightKey] = listing;
@@ -157,7 +192,12 @@ export function dispatchBranchListRefresh(
         listing.then(release, release);
         return listing;
       };
-      const running = inFlightListings[inFlightKey];
+      // A running full listing already returns the user's own branches.
+      const running =
+        inFlightListings[inFlightKey] ??
+        (location === "remote" && !listsAllRemote && mode !== "force"
+          ? inFlightListings[allRemoteKey]
+          : undefined);
       if (!running) {
         settled.push(launch());
         continue;

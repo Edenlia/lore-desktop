@@ -12,6 +12,26 @@ import { renderWithBranchStore } from "./renderWithBranchStore";
 const ALL = ["local", "remote", "archived"] as const;
 
 describe("BranchFilterChipsConnected", () => {
+  it("[mine-scope] offers Only mine / All only while Remote is on", () => {
+    const { store } = renderWithBranchStore(
+      <BranchFilterChipsConnected locations={ALL} />
+    );
+    expect(screen.queryByRole("button", { name: "Only mine" })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Remote" }));
+    expect(
+      screen
+        .getByRole("button", { name: "Only mine" })
+        .getAttribute("aria-pressed")
+    ).toBe("true");
+
+    fireEvent.click(screen.getByRole("button", { name: "All" }));
+    expect(store.getState().global.branchFilter?.remoteScope).toBe("all");
+    // Unpressing the current choice keeps it.
+    fireEvent.click(screen.getByRole("button", { name: "All" }));
+    expect(store.getState().global.branchFilter?.remoteScope).toBe("all");
+  });
+
   it("chips reflect and update the filter", () => {
     const { store } = renderWithBranchStore(
       <BranchFilterChipsConnected locations={ALL} />
@@ -31,6 +51,7 @@ describe("BranchFilterChipsConnected", () => {
       local: true,
       remote: true,
       archived: false,
+      remoteScope: "mine",
     });
     expect(
       screen
@@ -56,7 +77,12 @@ describe("BranchFilterChipsConnected", () => {
       <BranchFilterChipsConnected locations={ALL} />,
       {
         isLocalOnly: true,
-        filter: { local: false, remote: true, archived: false },
+        filter: {
+          local: false,
+          remote: true,
+          archived: false,
+          remoteScope: "mine",
+        },
       }
     );
 
@@ -71,7 +97,14 @@ describe("BranchFilterChipsConnected", () => {
   it("the only pressed chip stays on, enabled, when clicked", () => {
     const { store } = renderWithBranchStore(
       <BranchFilterChipsConnected locations={ALL} />,
-      { filter: { local: false, remote: true, archived: false } }
+      {
+        filter: {
+          local: false,
+          remote: true,
+          archived: false,
+          remoteScope: "mine",
+        },
+      }
     );
 
     const remote = screen.getByRole("button", {
@@ -83,6 +116,7 @@ describe("BranchFilterChipsConnected", () => {
       local: false,
       remote: true,
       archived: false,
+      remoteScope: "mine",
     });
     expect(remote.getAttribute("aria-pressed")).toBe("true");
   });
@@ -90,7 +124,14 @@ describe("BranchFilterChipsConnected", () => {
   it("ignores turning Local off while Remote is off, even with Archived on", () => {
     const { store } = renderWithBranchStore(
       <BranchFilterChipsConnected locations={ALL} />,
-      { filter: { local: true, remote: false, archived: true } }
+      {
+        filter: {
+          local: true,
+          remote: false,
+          archived: true,
+          remoteScope: "mine",
+        },
+      }
     );
 
     fireEvent.click(screen.getByRole("button", { name: "Local" }));
@@ -106,7 +147,12 @@ describe("BranchFilterChipsConnected", () => {
       <BranchFilterChipsConnected locations={ALL} />,
       {
         isLocalOnly: true,
-        filter: { local: true, remote: true, archived: true },
+        filter: {
+          local: true,
+          remote: true,
+          archived: true,
+          remoteScope: "mine",
+        },
       }
     );
 

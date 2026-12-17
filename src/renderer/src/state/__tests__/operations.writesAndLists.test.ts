@@ -3,6 +3,7 @@
 
 // @vitest-environment jsdom
 
+import { LoreEventTag } from "@lore-vcs/sdk/types/enums";
 import { configureStore } from "@reduxjs/toolkit";
 import { stubVirtuaLayout } from "@renderer/components/connected/BranchSwitcherConnected/__tests__/stubVirtuaLayout";
 import {
@@ -47,6 +48,7 @@ import submitFlowReducer, {
 } from "../slices/submitFlowSlice";
 import usersReducer from "../slices/usersSlice";
 
+import type { BranchFilter } from "../slices/globalSlice";
 import type { AppDispatch, RootState } from "../store";
 import type { MiddlewareAPI, UnknownAction } from "@reduxjs/toolkit";
 import type { RendererCommandHost } from "@renderer/plugins/domains/defineRendererDomain";
@@ -58,6 +60,7 @@ const lore = vi.hoisted(() => ({
   calls: [] as AwaitLoreInvokeOptions<unknown>[],
   failures: {} as Record<string, Error>,
   gates: {} as Record<string, Promise<void>>,
+  events: {} as Record<string, unknown[]>,
 }));
 
 vi.mock("@renderer/utils/awaitLoreInvoke", async (importOriginal) => ({
@@ -70,6 +73,9 @@ vi.mock("@renderer/utils/awaitLoreInvoke", async (importOriginal) => ({
     // gated or failed on its own.
     const call = `${options.args.loreLibCall as string}${remote ? ":remote" : ""}`;
     await lore.gates[call];
+    for (const event of lore.events[call] ?? []) {
+      options.onEvent?.(event as never);
+    }
     const failure = lore.failures[call];
     if (failure) throw failure;
     return { status: 0 };
@@ -225,7 +231,8 @@ const operationIdOf = (call: AwaitLoreInvokeOptions<unknown> | undefined) => {
 
 const makeStore = (
   branches?: RootState["branches"],
-  branchFilter?: { local: boolean; remote: boolean; archived: boolean }
+  branchFilter?: BranchFilter,
+  currentUser?: SliceRepository["currentUser"]
 ) => {
   const store = configureStore({
     reducer: {
@@ -270,6 +277,7 @@ const makeStore = (
           ignoredPaths: [],
           orgName: null,
           serverUrl: null,
+          ...(currentUser !== undefined && { currentUser }),
         } as unknown as SliceRepository,
         "req-load",
         { path: REPO_PATH }
@@ -343,6 +351,7 @@ beforeEach(() => {
   lore.calls = [];
   lore.failures = {};
   lore.gates = {};
+  lore.events = {};
   rows.value = [];
   resetOperationRefsForTests();
   resetActiveOperationsForTests();
@@ -602,22 +611,71 @@ describe("post-write causes", () => {
     expect(outcomeOf(startupId)).toEqual(["ok"]);
   });
 
-  it("settles a refresh from its local listing, once both listings have finished", async () => {
-    let releaseRemote!: () => void;
-    lore.gates["branchList:remote"] = new Promise<void>((resolve) => {
-      releaseRemote = resolve;
+  it("[mine-scope] settles a startup refresh on All without listing every remote branch", async () => {
+    makeStore(undefined, {
+      local: true,
+      remote: true,
+      archived: false,
+      remoteScope: "all",
     });
-    lore.failures["branchList:remote"] = new Error("offline");
-    makeStore(undefined, { local: true, remote: true, archived: false });
     await flush();
 
     const startupId = await idOf({ kind: "branchesList", trigger: "startup" });
-    expect(callsTo("branchList")).toHaveLength(2);
+    expect(callsTo("branchList")).toHaveLength(1);
+    expect(callsTo("branchList")[0].args.loreGlobalArgs).toEqual({
+      local: true,
+      remote: false,
+    });
+    expect(outcomeOf(startupId)).toEqual(["ok"]);
+  });
+});
+
+describe("[mine-scope] startup mine listing", () => {
+  const MINE_FILTER: BranchFilter = {
+    local: true,
+    remote: true,
+    archived: false,
+    remoteScope: "mine",
+  };
+  const ME = { id: "user-1", name: "Me" };
+
+  beforeEach(() => {
+    lore.events.repositoryConfigGet = [
+      {
+        tag: LoreEventTag.REPOSITORY_CONFIG_GET,
+        data: { value: "lores://server.example" },
+      },
+    ];
+    lore.events.storageOpen = [
+      { tag: LoreEventTag.STORAGE_OPENED, data: { handleId: 5 } },
+    ];
+  });
+
+  it("[mine-scope] settles a startup refresh from its local listing once a failing mine listing finishes", async () => {
+    let releaseRemote!: () => void;
+    lore.gates["revisionGraphBranchList:remote"] = new Promise<void>(
+      (resolve) => {
+        releaseRemote = resolve;
+      }
+    );
+    lore.failures["revisionGraphBranchList:remote"] = new Error("offline");
+    const store = makeStore(undefined, MINE_FILTER, ME);
+    await flush();
+
+    const startupId = await idOf({ kind: "branchesList", trigger: "startup" });
+    expect(callsTo("branchList")).toHaveLength(1);
+    expect(callsTo("revisionGraphBranchList")).toHaveLength(1);
+    const status = store.getState().branches.list[REPO_ID].listStatus;
+    expect(status?.local.completedOnce).toBe(true);
+    expect(status?.remote.listing).toBe(true);
     expect(outcomeOf(startupId)).toEqual([]);
 
     releaseRemote();
     await flush();
     expect(outcomeOf(startupId)).toEqual(["ok"]);
+    expect(
+      store.getState().branches.list[REPO_ID].listStatus?.remote.error
+    ).not.toBeNull();
   });
 });
 

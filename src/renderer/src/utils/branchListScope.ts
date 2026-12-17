@@ -20,3 +20,7 @@ export function branchListQueueKey(
 ): string {
   return `branchList:${location}:${repositoryId}`;
 }
+
+// A remote listing fulfils with this when it could not run yet, so it is not
+// counted as settled.
+export const REMOTE_LISTING_DEFERRED = "deferred";

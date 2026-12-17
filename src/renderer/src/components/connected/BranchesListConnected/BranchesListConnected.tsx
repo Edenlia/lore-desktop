@@ -176,7 +176,11 @@ export const BranchesListConnected = memo(function BranchesListConnected({
         dispatch,
         { id: repositoryId, repositoryPath },
         branchListRefreshRule("view"),
-        { showProgress: true, operation: toOperationRef(operation) }
+        {
+          showProgress: true,
+          operation: toOperationRef(operation),
+          onBranchesPage: true,
+        }
       )
     ).then(
       (finals) => {

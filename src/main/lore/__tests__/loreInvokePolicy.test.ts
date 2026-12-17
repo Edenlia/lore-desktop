@@ -119,6 +119,8 @@ describe("loreRootClass", () => {
     "storageOpen",
     "storageClose",
     "storageGet",
+    "revisionGraphBranchList",
+    "revisionGraphBranchResolve",
     "revisionTreeLoad",
     "revisionTreeListChildren",
     "revisionTreeNodeInfo",
@@ -696,6 +698,22 @@ describe("pinned-or-remote calls", () => {
     await expect(
       policed({ ...remoteOpen(), repositoryPath: loaded })
     ).rejects.toThrow(/may only open the loaded repository/);
+  });
+
+  it("[mine-scope] lists branches through a remote store from the loaded root", async () => {
+    expect((await policed(remoteOpen(), loaded)).repositoryPath).toBe("");
+    const result = await policed({
+      loreLibCall: "revisionGraphBranchList" as InvokeArguments["loreLibCall"],
+      repositoryPath: loaded,
+      loreGlobalArgs: { remote: true },
+      loreLibArgs: {
+        store: { handleId: 3 },
+        repository: "repo-id",
+        creator: "user-id",
+      },
+    });
+    expect(result.repositoryPath).toBe(loaded);
+    expect(result.loreGlobalArgs).toEqual({ remote: true });
   });
 
   it("refuses a handle call naming another repository", async () => {

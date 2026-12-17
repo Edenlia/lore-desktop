@@ -18,12 +18,18 @@ import {
   dispatchCurrentBranchRefresh,
 } from "./branchListRefreshRules";
 import { loreBranchInfoRefresh } from "../actions/loreBranchInfoRefresh";
+import {
+  MINE_LISTING_MAX_MATCHES,
+  MINE_LISTING_MAX_MS,
+  MINE_LISTING_RETRY_MS,
+} from "../actions/remoteBranchListMine";
 import alertBannersReducer from "../slices/alertBannersSlice";
 import backgroundProcessesReducer, {
   ProcessStatus,
 } from "../slices/backgroundProcessesSlice";
 import branchesReducer, {
   initialState as branchesInitialState,
+  mineListingFallbackRecorded,
 } from "../slices/branchesSlice";
 import globalReducer, {
   initialState as globalInitialState,
@@ -82,7 +88,12 @@ describe("dispatchBranchListRefresh failure surfacing", () => {
       preloadedState: {
         global: {
           ...globalInitialState,
-          branchFilter: { local: true, remote: true, archived: false },
+          branchFilter: {
+            local: true,
+            remote: true,
+            archived: false,
+            remoteScope: "all",
+          },
         },
       },
       middleware: (getDefault) =>
@@ -145,7 +156,12 @@ describe("dispatchBranchListRefresh follows the Remote filter", () => {
       preloadedState: {
         global: {
           ...globalInitialState,
-          branchFilter: { local: true, remote, archived: false },
+          branchFilter: {
+            local: true,
+            remote,
+            archived: false,
+            remoteScope: "all",
+          },
         },
         repositories: {
           ...repositoriesInitialState,
@@ -243,7 +259,12 @@ describe("dispatchBranchListRefresh deferred progress", () => {
       preloadedState: {
         global: {
           ...globalInitialState,
-          branchFilter: { local: true, remote: true, archived: false },
+          branchFilter: {
+            local: true,
+            remote: true,
+            archived: false,
+            remoteScope: "all",
+          },
         },
       } as never,
       middleware: (getDefault) =>
@@ -306,7 +327,12 @@ describe("dispatchBranchListRefresh queue priority", () => {
       preloadedState: {
         global: {
           ...globalInitialState,
-          branchFilter: { local: true, remote: true, archived: false },
+          branchFilter: {
+            local: true,
+            remote: true,
+            archived: false,
+            remoteScope: "all",
+          },
         },
       } as never,
     });
@@ -371,7 +397,12 @@ describe("overlapping current-branch refreshes through loreQueue", () => {
       preloadedState: {
         global: {
           ...globalInitialState,
-          branchFilter: { local: true, remote: false, archived: false },
+          branchFilter: {
+            local: true,
+            remote: false,
+            archived: false,
+            remoteScope: "all",
+          },
         },
         branches: {
           ...branchesInitialState,
@@ -482,5 +513,393 @@ describe("overlapping current-branch refreshes through loreQueue", () => {
     expect(
       store.getState().branches.list["repo-1"].local["b-main"].latest
     ).toBe("rev-2");
+  });
+});
+
+describe("[mine-scope] remote listing by scope", () => {
+  const USER = "user-1";
+  const graphBranch = (id: string, creator = USER) => ({
+    tag: LoreEventTag.REVISION_GRAPH_BRANCH,
+    data: {
+      id: 1,
+      location: 2,
+      branch: id,
+      name: `b/${id}`,
+      category: "",
+      latest: `tip-${id}`,
+      stack: [],
+      creator,
+      created: 1,
+      protect: false,
+      archived: false,
+      divergent: false,
+    },
+  });
+  const listEntry = (id: string, creator: string) => ({
+    tag: LoreEventTag.BRANCH_LIST_ENTRY,
+    data: {
+      location: 2,
+      id,
+      name: `b/${id}`,
+      category: "",
+      latest: `tip-${id}`,
+      stack: [],
+      creator,
+      created: 1,
+      isCurrent: false,
+      archived: false,
+    },
+  });
+
+  let graphMatches = 1;
+  let graphExtras: unknown[] = [];
+  let graphFails = false;
+  let graphGate: Promise<void> | null = null;
+  let closeFails = false;
+  beforeEach(() => {
+    awaitLoreInvokeMock.mockReset();
+    graphMatches = 1;
+    graphExtras = [];
+    graphFails = false;
+    graphGate = null;
+    closeFails = false;
+    awaitLoreInvokeMock.mockImplementation(
+      async (opts: {
+        args: { loreLibCall: string };
+        onEvent?: (event: unknown) => void;
+      }) => {
+        const emit = (event: unknown) => opts.onEvent?.(event);
+        switch (opts.args.loreLibCall) {
+          case "repositoryConfigGet":
+            emit({
+              tag: LoreEventTag.REPOSITORY_CONFIG_GET,
+              data: { value: "lores://server.example" },
+            });
+            break;
+          case "storageOpen":
+            emit({ tag: LoreEventTag.STORAGE_OPENED, data: { handleId: 5 } });
+            break;
+          case "revisionGraphBranchList":
+            for (let i = 0; i < graphMatches; i++) emit(graphBranch(`m${i}`));
+            graphExtras.forEach(emit);
+            if (graphGate) await graphGate;
+            if (graphFails) throw new Error("server error");
+            break;
+          case "storageClose":
+            if (closeFails) throw new Error("close failed");
+            break;
+          case "branchList":
+            emit(listEntry("mine-full", USER));
+            emit(listEntry("theirs", "user-2"));
+            break;
+        }
+        return { status: 0 };
+      }
+    );
+  });
+
+  const makeStore = (
+    remoteScope: "mine" | "all",
+    currentUser: { id: string; name: string } | null = {
+      id: USER,
+      name: "Me",
+    }
+  ) =>
+    configureStore({
+      reducer: {
+        global: globalReducer,
+        branches: branchesReducer,
+        repositories: repositoriesReducer,
+      },
+      preloadedState: {
+        global: {
+          ...globalInitialState,
+          branchFilter: {
+            local: true,
+            remote: true,
+            archived: false,
+            remoteScope,
+          },
+        },
+        repositories: {
+          ...repositoriesInitialState,
+          list: {
+            [hashRepositoryPath("/repo")]: {
+              id: "repo-1",
+              repositoryPath: "/repo",
+              isLocalOnly: false,
+              currentUser,
+            },
+          },
+        },
+      } as never,
+      middleware: (getDefault) => getDefault({ serializableCheck: false }),
+    });
+
+  const remoteCalls = () =>
+    awaitLoreInvokeMock.mock.calls
+      .map(([opts]) => opts.args)
+      .filter(
+        (args) =>
+          args.loreLibCall === "revisionGraphBranchList" ||
+          (args.loreLibCall === "branchList" && args.loreGlobalArgs?.remote)
+      )
+      .map((args) => args.loreLibCall);
+
+  const refresh = (
+    store: ReturnType<typeof makeStore>,
+    trigger: BranchListTrigger,
+    onBranchesPage = false
+  ) =>
+    dispatchBranchListRefresh(
+      store.dispatch as never,
+      { id: "repo-1", repositoryPath: "/repo" },
+      // Forced: a throttled listing can be served from another test's run.
+      { ...branchListRefreshRule(trigger), local: "none", remote: "force" },
+      { onBranchesPage }
+    );
+
+  it.each<[BranchListTrigger, boolean, string]>([
+    ["firstLoad", false, "revisionGraphBranchList"],
+    ["view", false, "revisionGraphBranchList"],
+    ["view", true, "branchList"],
+    ["manual", false, "branchList"],
+    ["sync", false, "branchList"],
+    ["remoteEnabled", false, "branchList"],
+    ["scopeAll", false, "branchList"],
+  ])(
+    "[mine-scope] on All, %s (Branches page %s) lists with %s",
+    async (trigger, onBranchesPage, call) => {
+      await refresh(makeStore("all"), trigger, onBranchesPage);
+      expect(remoteCalls()).toEqual([call]);
+    }
+  );
+
+  it.each<BranchListTrigger>(["firstLoad", "sync", "manual", "view"])(
+    "[mine-scope] on Mine, %s lists only the user's branches",
+    async (trigger) => {
+      await refresh(makeStore("mine"), trigger, true);
+      expect(remoteCalls()).toEqual(["revisionGraphBranchList"]);
+    }
+  );
+
+  it("[mine-scope] lists through an in-memory store filtered by creator, then closes it", async () => {
+    const store = makeStore("mine");
+    await refresh(store, "sync");
+
+    const calls = awaitLoreInvokeMock.mock.calls.map(([opts]) => opts.args);
+    const open = calls.find((args) => args.loreLibCall === "storageOpen");
+    expect(open.repositoryPath).toBe("");
+    expect(open.loreLibArgs).toMatchObject({
+      inMemory: true,
+      hasRemoteConfig: true,
+      remoteConfig: { remoteUrl: "lores://server.example" },
+    });
+    const list = calls.find(
+      (args) => args.loreLibCall === "revisionGraphBranchList"
+    );
+    expect(list.loreGlobalArgs).toEqual({ local: false, remote: true });
+    expect(list.loreLibArgs).toEqual({
+      store: { handleId: 5 },
+      repository: "repo-1",
+      includeArchived: false,
+      creator: USER,
+    });
+    await vi.waitFor(() =>
+      expect(
+        calls
+          .concat(awaitLoreInvokeMock.mock.calls.map(([opts]) => opts.args))
+          .some((args) => args.loreLibCall === "storageClose")
+      ).toBe(true)
+    );
+    expect(store.getState().branches.list["repo-1"].remote).toEqual({
+      m0: expect.objectContaining({ id: "m0", source: "mine" }),
+    });
+  });
+
+  it("[mine-scope] past the match limit, lists everything once, keeps only the user's, and skips the mine call next time", async () => {
+    graphMatches = MINE_LISTING_MAX_MATCHES + 1;
+    const store = makeStore("mine");
+    await refresh(store, "sync");
+
+    expect(remoteCalls()).toEqual(["revisionGraphBranchList", "branchList"]);
+    const repo = store.getState().branches.list["repo-1"];
+    expect(Object.keys(repo.remote)).toEqual(["mine-full"]);
+    expect(repo.remote["mine-full"].source).toBe("mine");
+    expect(repo.mineListingFallbackSince?.[USER]).toEqual(expect.any(Number));
+
+    awaitLoreInvokeMock.mockClear();
+    await refresh(store, "sync");
+    expect(remoteCalls()).toEqual(["branchList"]);
+  });
+
+  const invokesOf = (call: string) =>
+    awaitLoreInvokeMock.mock.calls
+      .map(([opts]) => opts.args)
+      .filter((args) => args.loreLibCall === call);
+
+  it.each<"mine" | "all">(["mine", "all"])(
+    "[mine-scope] first load on %s asks the server for the user's live branches only",
+    async (scope) => {
+      await refresh(makeStore(scope), "firstLoad");
+      const [graph, ...others] = invokesOf("revisionGraphBranchList");
+      expect(others).toEqual([]);
+      expect(graph.loreLibArgs.creator).toBe(USER);
+      expect(graph.loreLibArgs.includeArchived).toBe(false);
+      expect(
+        invokesOf("branchList").filter((a) => a.loreGlobalArgs?.remote)
+      ).toEqual([]);
+    }
+  );
+
+  it("[mine-scope] keeps only the user's live branches whatever the server returns", async () => {
+    const archived = graphBranch("old");
+    archived.data.archived = true;
+    graphExtras = [graphBranch("theirs", "user-2"), archived];
+    const store = makeStore("mine");
+    await refresh(store, "sync");
+    expect(
+      Object.keys(store.getState().branches.list["repo-1"].remote)
+    ).toEqual(["m0"]);
+  });
+
+  it("[mine-scope] closes the store exactly once when the listing fails", async () => {
+    graphFails = true;
+    await refresh(makeStore("mine"), "sync");
+    await vi.waitFor(() => expect(invokesOf("storageClose")).toHaveLength(1));
+  });
+
+  it("[mine-scope] lists nothing while the signed-in user is unknown", async () => {
+    const store = makeStore("mine", null);
+    await refresh(store, "firstLoad");
+    expect(remoteCalls()).toEqual([]);
+    expect(
+      store.getState().branches.list["repo-1"]?.listStatus?.remote.completedOnce
+    ).toBe(false);
+  });
+
+  it("[mine-scope] another user's or repository's fallback record does not apply", async () => {
+    const store = makeStore("mine");
+    await refresh(store, "sync");
+    store.dispatch(
+      mineListingFallbackRecorded({
+        repositoryId: "repo-1",
+        userId: "user-2",
+        since: Date.now(),
+      })
+    );
+    store.dispatch(
+      mineListingFallbackRecorded({
+        repositoryId: "repo-9",
+        userId: USER,
+        since: Date.now(),
+      })
+    );
+    awaitLoreInvokeMock.mockClear();
+    await refresh(store, "sync");
+    expect(remoteCalls()).toEqual(["revisionGraphBranchList"]);
+  });
+
+  describe("[mine-scope] time limits", () => {
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    const gateGraph = () => {
+      let release!: () => void;
+      graphGate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      return () => release();
+    };
+
+    it("[mine-scope] past the time limit, lists everything filtered to the user's and closes the store once the graph call settles", async () => {
+      vi.useFakeTimers();
+      const release = gateGraph();
+      const store = makeStore("mine");
+      const done = refresh(store, "sync");
+
+      await vi.advanceTimersByTimeAsync(MINE_LISTING_MAX_MS - 1);
+      expect(remoteCalls()).toEqual(["revisionGraphBranchList"]);
+      await vi.advanceTimersByTimeAsync(1);
+      await done;
+
+      expect(remoteCalls()).toEqual(["revisionGraphBranchList", "branchList"]);
+      const repo = store.getState().branches.list["repo-1"];
+      expect(Object.keys(repo.remote)).toEqual(["mine-full"]);
+      expect(repo.remote["mine-full"].source).toBe("mine");
+      expect(repo.mineListingFallbackSince?.[USER]).toEqual(expect.any(Number));
+      expect(invokesOf("storageClose")).toEqual([]);
+
+      release();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(invokesOf("storageClose")).toEqual([
+        expect.objectContaining({
+          loreLibArgs: { handle: { handleId: 5 } },
+        }),
+      ]);
+    });
+
+    it("[mine-scope] a graph call failing after the time limit still closes the store once", async () => {
+      vi.useFakeTimers();
+      const release = gateGraph();
+      graphFails = true;
+      const done = refresh(makeStore("mine"), "sync");
+      await vi.advanceTimersByTimeAsync(MINE_LISTING_MAX_MS);
+      await done;
+      expect(invokesOf("storageClose")).toEqual([]);
+
+      release();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(invokesOf("storageClose")).toHaveLength(1);
+    });
+
+    it("[mine-scope] a failing storageClose neither fails nor holds up the listing", async () => {
+      closeFails = true;
+      const store = makeStore("mine");
+      await refresh(store, "sync");
+      await vi.waitFor(() => expect(invokesOf("storageClose")).toHaveLength(1));
+      const repo = store.getState().branches.list["repo-1"];
+      expect(Object.keys(repo.remote)).toEqual(["m0"]);
+      expect(repo.listStatus?.remote).toMatchObject({
+        listing: false,
+        completedOnce: true,
+        error: null,
+      });
+
+      awaitLoreInvokeMock.mockClear();
+      await refresh(store, "sync");
+      expect(remoteCalls()).toEqual(["revisionGraphBranchList"]);
+    });
+
+    it("[mine-scope] retries the mine call only once the fallback is seven days old", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      const since = Date.UTC(2026, 0, 1);
+      vi.setSystemTime(since);
+      const store = makeStore("mine");
+      await refresh(store, "sync");
+      store.dispatch(
+        mineListingFallbackRecorded({
+          repositoryId: "repo-1",
+          userId: USER,
+          since,
+        })
+      );
+
+      vi.setSystemTime(since + MINE_LISTING_RETRY_MS - 1);
+      awaitLoreInvokeMock.mockClear();
+      await refresh(store, "sync");
+      expect(remoteCalls()).toEqual(["branchList"]);
+
+      vi.setSystemTime(since + MINE_LISTING_RETRY_MS);
+      awaitLoreInvokeMock.mockClear();
+      await refresh(store, "sync");
+      expect(remoteCalls()).toEqual(["revisionGraphBranchList"]);
+      expect(
+        store.getState().branches.list["repo-1"].mineListingFallbackSince?.[
+          USER
+        ]
+      ).toBeUndefined();
+    });
   });
 });

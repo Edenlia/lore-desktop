@@ -241,6 +241,9 @@
   "revisions.dialog.button.sync": "Sync",
 
   "branches.filter.ariaLabel": "Show branches",
+  "branches.filter.remoteScope.ariaLabel": "Show remote branches",
+  "branches.filter.remoteScope.mine": "Only mine",
+  "branches.filter.remoteScope.all": "All",
   "branches.archived": "Archived",
   "branches.remoteStale": "Couldn't refresh remote branches.",
   "branches.retry": "Retry",

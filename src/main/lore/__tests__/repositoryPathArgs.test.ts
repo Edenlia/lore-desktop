@@ -262,6 +262,15 @@ describe("resolveRepositoryPathArgs", () => {
     expect(await resolveRepositoryPathArgs(args, roots())).toBe(args);
   });
 
+  it("[mine-scope] passes revisionGraphBranchList through unchanged", async () => {
+    const args = makeArgs({
+      loreLibCall: "revisionGraphBranchList" as InvokeArguments["loreLibCall"],
+      loreLibArgs: { store: { handleId: 3 }, repository: "repo-id" },
+    });
+
+    expect(await resolveRepositoryPathArgs(args, roots())).toBe(args);
+  });
+
   // The root is main's, so an empty one means main has nothing loaded — not
   // that the renderer forgot to name a repository.
   it("refuses a lock with no repository open", async () => {

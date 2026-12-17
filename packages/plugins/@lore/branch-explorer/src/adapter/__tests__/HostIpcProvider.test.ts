@@ -439,15 +439,30 @@ describe("HostIpcProvider", () => {
             call: vi.fn(async () => undefined),
             stream: vi.fn(() => ({ cancel: vi.fn(), then: vi.fn() })),
           },
+          events: {
+            on: vi.fn((key: string, cb: unknown): Disposable => {
+              eventHandlers[key] = cb as (payloads: never[]) => void;
+              return { dispose: vi.fn() };
+            }),
+          },
         } as unknown as HostIpcProviderDeps;
+        const eventHandlers: Record<string, (payloads: never[]) => void> =
+          Object.create(null);
         const provider = new HostIpcProvider(deps);
         const received: IpcCallbackPayload[] = [];
         provider.on((p) => received.push(p));
         provider.init();
         const synthesized = () =>
           received.filter((p) => parsePlatform(p).tagName !== "filter");
-        const flush = () => Promise.resolve();
-        return { handlers, provider, synthesized, flush };
+        const flush = async () => {
+          await Promise.resolve();
+          await Promise.resolve();
+        };
+        const remoteSettled = () =>
+          eventHandlers["branches.updated"]([
+            { location: "remote" },
+          ] as never[]);
+        return { handlers, provider, synthesized, flush, remoteSettled };
       };
       const local = [B({ id: "a", latest: "0000000" })];
       const both = [
@@ -485,6 +500,133 @@ describe("HostIpcProvider", () => {
         provider.setVisible(true);
 
         expect(synthesized()).toHaveLength(0);
+      });
+
+      it("emits no branchArchived or branchCreated when the remote scope switches", async () => {
+        const { handlers, synthesized, flush } = setup();
+        handlers["repository.remoteBranchesEnabled"](true as never);
+        handlers["repository.remoteBranchScope"]("all" as never);
+        handlers["repository.branches"](both as never);
+        await flush();
+
+        handlers["repository.branches"](local as never);
+        handlers["repository.remoteBranchScope"]("mine" as never);
+        await flush();
+
+        handlers["repository.branches"](both as never);
+        handlers["repository.remoteBranchScope"]("all" as never);
+        await flush();
+
+        expect(synthesized()).toHaveLength(0);
+      });
+
+      it("emits no branchArchived or branchCreated when the scope is delivered before the list", async () => {
+        const { handlers, synthesized, flush } = setup();
+        handlers["repository.remoteBranchesEnabled"](true as never);
+        handlers["repository.remoteBranchScope"]("all" as never);
+        handlers["repository.branches"](both as never);
+        await flush();
+
+        handlers["repository.remoteBranchScope"]("mine" as never);
+        handlers["repository.branches"](local as never);
+        await flush();
+
+        handlers["repository.remoteBranchScope"]("all" as never);
+        handlers["repository.branches"](both as never);
+        await flush();
+
+        expect(synthesized()).toHaveLength(0);
+      });
+
+      describe("Mine to All with the full list streaming in batches", () => {
+        const mine = [
+          ...local,
+          B({ id: "m", latest: "0000000", location: "remote" }),
+        ];
+        const batch1 = [
+          ...mine,
+          B({ id: "r1", latest: "0000000", location: "remote" }),
+        ];
+        const batch2 = [
+          ...batch1,
+          B({ id: "r2", latest: "0000000", location: "remote" }),
+        ];
+        const switchToAllInBatches = async (
+          s: ReturnType<typeof setup>
+        ): Promise<void> => {
+          s.handlers["repository.remoteBranchesEnabled"](true as never);
+          s.handlers["repository.remoteBranchScope"]("mine" as never);
+          s.handlers["repository.branches"](mine as never);
+          await s.flush();
+
+          s.handlers["repository.remoteBranchScope"]("all" as never);
+          s.handlers["repository.branches"](batch1 as never);
+          await s.flush();
+          s.handlers["repository.branches"](batch2 as never);
+          await s.flush();
+          s.remoteSettled();
+          await s.flush();
+        };
+
+        it("emits no branchCreated or branchArchived for the later batches", async () => {
+          const s = setup();
+          await switchToAllInBatches(s);
+
+          expect(s.synthesized()).toHaveLength(0);
+        });
+
+        it("emits branchCreated for a local branch created after Remote is turned off", async () => {
+          const s = setup();
+          await switchToAllInBatches(s);
+
+          s.handlers["repository.remoteBranchScope"](null as never);
+          s.handlers["repository.remoteBranchesEnabled"](false as never);
+          s.handlers["repository.branches"](local as never);
+          await s.flush();
+          s.handlers["repository.branches"]([
+            ...local,
+            B({ id: "l2", latest: "0000000" }),
+          ] as never);
+          await s.flush();
+
+          expect(s.synthesized()).toHaveLength(1);
+          expect(parsePlatform(s.synthesized()[0]).tagName).toBe(
+            "branchCreated"
+          );
+          expect(parsePlatform(s.synthesized()[0]).data.branchId).toBe("l2");
+        });
+
+        it("still emits branchCreated for a branch that appears after the All listing settles", async () => {
+          const s = setup();
+          await switchToAllInBatches(s);
+
+          s.handlers["repository.branches"]([
+            ...batch2,
+            B({ id: "r3", latest: "0000000", location: "remote" }),
+          ] as never);
+          await s.flush();
+
+          expect(s.synthesized()).toHaveLength(1);
+          expect(parsePlatform(s.synthesized()[0]).tagName).toBe(
+            "branchCreated"
+          );
+          expect(parsePlatform(s.synthesized()[0]).data.branchId).toBe("r3");
+        });
+      });
+
+      it("emits branchArchived when the list changes without a scope change", async () => {
+        const { handlers, synthesized, flush } = setup();
+        handlers["repository.remoteBranchesEnabled"](true as never);
+        handlers["repository.remoteBranchScope"]("all" as never);
+        handlers["repository.branches"](both as never);
+        await flush();
+
+        handlers["repository.branches"](local as never);
+        await flush();
+
+        expect(synthesized()).toHaveLength(1);
+        expect(parsePlatform(synthesized()[0]).tagName).toBe("branchArchived");
+        expect(parsePlatform(synthesized()[0]).data.branchId).toBe("r");
       });
     });
 

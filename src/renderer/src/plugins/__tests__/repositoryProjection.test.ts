@@ -120,4 +120,23 @@ describe("mapBranch", () => {
     expect(branch.created).toBe(1700000000000);
     expect(branch.deleted).toBe(false);
   });
+
+  it("[mine-scope] does not expose the slice's source tag on plugin branches", () => {
+    const entry = makeBranchEntry({
+      id: "b1",
+      name: "my-feature",
+      latest: "abc",
+    } as Partial<LoreBranchListEntryEventData>);
+    const entryWithSource = {
+      ...entry,
+      source: "mine",
+    } as LoreBranchListEntryEventData & {
+      source?: unknown;
+    };
+    const branch = mapBranch(entryWithSource, "remote", false);
+    expect(branch).not.toHaveProperty("source");
+    expect(branch.id).toBe("b1");
+    expect(branch.name).toBe("my-feature");
+    expect(branch.latest).toBe("abc");
+  });
 });

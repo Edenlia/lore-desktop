@@ -6,18 +6,26 @@ import { fromOperationRef } from "@renderer/observability/operationRefs";
 import { awaitLoreInvoke } from "@renderer/utils/awaitLoreInvoke";
 import {
   BRANCH_LIST_SPLIT_ENABLED,
+  REMOTE_LISTING_DEFERRED,
   branchListGlobalArgs,
   branchListQueueKey,
 } from "@renderer/utils/branchListScope";
+import { hashRepositoryPath } from "@renderer/utils/hashRepositoryPath";
 import { runProgressRowCommand } from "@renderer/utils/loreProgressRowCommands";
 import { enqueueLoreCall } from "@renderer/utils/loreQueue";
 import { registerCancellableRead } from "@renderer/utils/loreReadCancellation";
 import { ulid } from "ulid";
 
 import { progressRowIdFor } from "./progressRow";
+import {
+  runRemoteBranchListMine,
+  trackLocalBranchListing,
+} from "./remoteBranchListMine";
 import { repositoryIsLocalOnlySelector } from "../selectors/repositoryIsLocalOnlySelector";
 
-import type { RootState } from "../store";
+import type { RemoteBranchSource } from "../slices/branchesSlice";
+import type { RemoteBranchScope } from "../slices/globalSlice";
+import type { AppDispatch, RootState } from "../store";
 import type { LoreBranchListArgs } from "@lore-vcs/sdk/types/args";
 import type { BranchListLocation } from "@renderer/utils/branchListScope";
 
@@ -27,11 +35,17 @@ export const REMOTE_BRANCH_LIST_TIMEOUT_MS = 60_000;
 
 export interface BranchListMetadata {
   repositoryId: string;
+  // Remote listings only: a "mine" END prunes only the user's own entries.
+  remoteSource?: RemoteBranchSource;
+  // Entries this user created are tagged "mine".
+  currentUserId?: string;
 }
 
 type BranchListArgs = {
   path: string;
   location: BranchListLocation;
+  // Remote only; "all" when absent.
+  remoteScope?: RemoteBranchScope;
   force?: boolean;
   showProgress?: boolean;
   showDeferredProgress?: boolean;
@@ -50,6 +64,20 @@ export const loreBranchListStarted = createAction<{
   location?: BranchListLocation;
   commandId: string;
 }>("lore/branchList/started");
+
+export function remoteBranchListMineQueueKey(repositoryId: string): string {
+  return `${branchListQueueKey("remote", repositoryId)}:mine`;
+}
+
+function repositoryCurrentUserId(
+  state: RootState,
+  path: string
+): string | undefined {
+  return (
+    state.repositories.list[hashRepositoryPath(path)]?.currentUser?.id ??
+    undefined
+  );
+}
 
 // Aborts the invoke on timeout but rejects with a plain Error: an AbortError
 // would read as a deliberate cancel, so no banner would explain the failure.
@@ -78,7 +106,7 @@ async function failOnTimeout<T>(
 }
 
 export const loreBranchList = createAsyncThunk<
-  void,
+  void | typeof REMOTE_LISTING_DEFERRED,
   BranchListArgs,
   { state: RootState }
 >(
@@ -103,7 +131,13 @@ export const loreBranchList = createAsyncThunk<
     // streams both locations.
     if (!BRANCH_LIST_SPLIT_ENABLED && location === "remote") return;
 
-    const key = branchListQueueKey(location, repositoryId);
+    const listsMine = location === "remote" && request.remoteScope === "mine";
+    // Its own key, so neither listing is served the other's cached or
+    // in-flight result.
+    const key = listsMine
+      ? remoteBranchListMineQueueKey(repositoryId)
+      : branchListQueueKey(location, repositoryId);
+    const currentUserId = repositoryCurrentUserId(getState(), path);
 
     // Registered so a repository switch can cancel this read — the slowest
     // call measured (4.7s on large repos), and its result is worthless in the
@@ -125,8 +159,14 @@ export const loreBranchList = createAsyncThunk<
       queueKey: key,
     });
 
+    if (listsMine && !currentUserId) {
+      unregister();
+      signal.removeEventListener("abort", onRtkAbort);
+      return REMOTE_LISTING_DEFERRED;
+    }
+
     try {
-      await enqueueLoreCall(
+      const listing = enqueueLoreCall<unknown>(
         key,
         (context) => {
           dispatch(
@@ -136,35 +176,58 @@ export const loreBranchList = createAsyncThunk<
               commandId: requestId,
             })
           );
-          const invoke = runProgressRowCommand(
-            {
-              commandId: requestId,
-              ownsRow: progressRowIdFor(request, requestId) !== undefined,
-              signal: controller.signal,
-            },
-            () =>
-              awaitLoreInvoke<LoreBranchListArgs>({
-                enqueuedAt: context?.enqueuedAt,
-                queueRun: context?.run,
-                operation,
-                signal: controller.signal,
-                // Settling retires the stream in branchesSlice and may open
-                // the list gate, so it must follow BRANCH_LIST_END's prune.
-                resolveOnComplete: true,
-                args: {
+          const progressRow = {
+            commandId: requestId,
+            ownsRow: progressRowIdFor(request, requestId) !== undefined,
+            signal: controller.signal,
+          };
+          if (listsMine) {
+            return failOnTimeout(
+              runProgressRowCommand(progressRow, () =>
+                runRemoteBranchListMine({
+                  path,
+                  repositoryId,
                   commandId: requestId,
+                  signal: controller.signal,
+                  dispatch: dispatch as AppDispatch,
+                  getState,
+                  enqueuedAt: context?.enqueuedAt,
+                  queueRun: context?.run,
+                  operation,
                   trigger: request.userRequested ? "user" : undefined,
-                  loreLibCall: "branchList",
-                  loreGlobalArgs: BRANCH_LIST_SPLIT_ENABLED
-                    ? branchListGlobalArgs(location)
-                    : undefined,
-                  loreLibArgs: {},
-                  repositoryPath: path,
-                  metadata: {
-                    repositoryId,
-                  },
-                },
-              })
+                })
+              ),
+              controller,
+              REMOTE_BRANCH_LIST_TIMEOUT_MS
+            );
+          }
+          const invoke = runProgressRowCommand(progressRow, () =>
+            awaitLoreInvoke<LoreBranchListArgs>({
+              enqueuedAt: context?.enqueuedAt,
+              queueRun: context?.run,
+              operation,
+              signal: controller.signal,
+              // Settling retires the stream in branchesSlice and may open
+              // the list gate, so it must follow BRANCH_LIST_END's prune.
+              resolveOnComplete: true,
+              args: {
+                commandId: requestId,
+                trigger: request.userRequested ? "user" : undefined,
+                loreLibCall: "branchList",
+                loreGlobalArgs: BRANCH_LIST_SPLIT_ENABLED
+                  ? branchListGlobalArgs(location)
+                  : undefined,
+                loreLibArgs: {},
+                repositoryPath: path,
+                metadata: {
+                  repositoryId,
+                  ...(location === "remote" && {
+                    remoteSource: "all",
+                    ...(currentUserId && { currentUserId }),
+                  }),
+                } satisfies BranchListMetadata,
+              },
+            })
           );
           return location === "remote"
             ? failOnTimeout(invoke, controller, REMOTE_BRANCH_LIST_TIMEOUT_MS)
@@ -181,6 +244,8 @@ export const loreBranchList = createAsyncThunk<
           operation,
         }
       );
+      if (location === "local") trackLocalBranchListing(repositoryId, listing);
+      await listing;
     } finally {
       unregister();
       signal.removeEventListener("abort", onRtkAbort);

@@ -165,6 +165,7 @@ describe("branch list cold start (wired)", () => {
       path: REPO_PATH,
       force: false,
       location: "remote",
+      remoteScope: "mine",
       operation: expect.any(String),
       showDeferredProgress: true,
     });

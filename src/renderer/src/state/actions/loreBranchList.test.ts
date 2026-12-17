@@ -11,7 +11,9 @@ import { isProgressRowCommand } from "@renderer/utils/loreProgressRowCommands";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { loreBranchList } from "./loreBranchList";
+import { trackLocalBranchListing } from "./remoteBranchListMine";
 
+import type * as RemoteBranchListMine from "./remoteBranchListMine";
 import type * as BranchListScope from "@renderer/utils/branchListScope";
 
 const invokeArgsSpy = vi.fn();
@@ -27,6 +29,11 @@ vi.mock("@renderer/utils/branchListScope", async (importOriginal) => {
     },
   };
 });
+
+vi.mock("./remoteBranchListMine", async (importOriginal) => ({
+  ...(await importOriginal<typeof RemoteBranchListMine>()),
+  trackLocalBranchListing: vi.fn(),
+}));
 
 vi.mock("@renderer/utils/awaitLoreInvoke", () => ({
   awaitLoreInvoke: (opts: { args: unknown; resolveOnComplete?: boolean }) => {
@@ -65,7 +72,20 @@ describe("loreBranchList", () => {
   beforeEach(() => {
     invokeArgsSpy.mockClear();
     queueSpy.mockClear();
+    vi.mocked(trackLocalBranchListing).mockClear();
     splitFlag.enabled = true;
+  });
+
+  it("tracks the local listing so a remote mine listing can wait for it", async () => {
+    const store = makeStore();
+    const args = { repositoryId: "repo-1", path: "/repo" };
+
+    await store.dispatch(loreBranchList({ ...args, location: "local" }));
+    await store.dispatch(loreBranchList({ ...args, location: "remote" }));
+
+    expect(vi.mocked(trackLocalBranchListing).mock.calls).toEqual([
+      ["repo-1", expect.any(Promise)],
+    ]);
   });
 
   it("invokes branchList with the requestId as commandId and the repo metadata", async () => {

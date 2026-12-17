@@ -21,6 +21,11 @@ describe("lore worker routing", () => {
     expect(usesDedicatedWorker(call("branchDiff"))).toBe(true);
   });
 
+  // Its store handle lives in main's SDK instance; a worker has no such handle.
+  it("[mine-scope] keeps revisionGraphBranchList in-process with its store handle", () => {
+    expect(isCancellable(call("revisionGraphBranchList"))).toBe(false);
+  });
+
   it("keeps cheap reads off the dedicated lane", () => {
     expect(usesDedicatedWorker(call("branchList"))).toBe(false);
     expect(usesDedicatedWorker(call("repositoryStatus", { count: true }))).toBe(

@@ -6,6 +6,8 @@ import { normalizeRepositoryPath } from "@renderer/utils/normalizeRepositoryPath
 
 import { savedBranchIds, trimBranchStacks } from "./selectPersistableState";
 
+import type { StoredRemoteBranchEntry } from "./slices/branchesSlice";
+import type { BranchFilter } from "./slices/globalSlice";
 import type { SliceRepository } from "./slices/repositoriesSlice";
 import type { RootState } from "./store";
 
@@ -154,6 +156,45 @@ const trimPersistedBranchStacks = (state: MigrationState): MigrationState => {
   return state;
 };
 
+// Remote branches are now listed by scope, "mine" by default, and only the
+// user's own are saved. An older row saved the full remote list untagged:
+// keep the entries the repository's signed-in user created, drop the rest.
+const scopeRemoteBranchesToMine = (state: MigrationState): MigrationState => {
+  const filter = state.global?.branchFilter as
+    | Partial<BranchFilter>
+    | undefined;
+  if (filter && filter.remoteScope === undefined) filter.remoteScope = "mine";
+
+  const userIds: Record<string, string> = Object.create(null);
+  for (const repo of Object.values(state.repositories?.list ?? {})) {
+    if (repo?.id && repo.currentUser?.id)
+      userIds[repo.id] = repo.currentUser.id;
+  }
+  for (const [repositoryId, repo] of Object.entries(
+    state.branches?.list ?? {}
+  )) {
+    if (!repo?.remote) continue;
+    const userId = Object.hasOwn(userIds, repositoryId)
+      ? userIds[repositoryId]
+      : undefined;
+    const kept: Record<string, StoredRemoteBranchEntry> = Object.create(null);
+    for (const [id, entry] of Object.entries(repo.remote)) {
+      if (entry.source === "mine") kept[id] = entry;
+      else if (!entry.source && userId && entry.creator === userId) {
+        kept[id] = { ...entry, source: "mine" };
+      }
+    }
+    repo.remote = kept;
+    if (Array.isArray(repo.lastFetchedBranchesIds?.remote)) {
+      repo.lastFetchedBranchesIds.remote =
+        repo.lastFetchedBranchesIds.remote.filter((id) =>
+          Object.hasOwn(kept, id)
+        );
+    }
+  }
+  return state;
+};
+
 // Ordered list. Versions must be monotonically increasing. Each migration
 // must be safe to run on already-migrated state (idempotent), since existing
 // installs upgrading to a versioned migration system will start at version 0
@@ -167,6 +208,7 @@ const migrations: Migration[] = [
   { version: 6, apply: clearPersistedOrgNames },
   { version: 7, apply: dropPersistedRevisions },
   { version: 8, apply: trimPersistedBranchStacks },
+  { version: 9, apply: scopeRemoteBranchesToMine },
 ];
 
 export const LATEST_MIGRATION_VERSION =

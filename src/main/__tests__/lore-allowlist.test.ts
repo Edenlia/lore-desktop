@@ -165,6 +165,11 @@ describe("lore-allowlist", () => {
     expect(isLoreCommandName("fileDirty")).toBe(true);
   });
 
+  it("[mine-scope] accepts revisionGraphBranchList", () => {
+    expect(isLoreCommandName("revisionGraphBranchList")).toBe(true);
+    expect(isLoreCommandName("revisionGraphBranchResolve")).toBe(true);
+  });
+
   it("contains every command exactly once", () => {
     const seen: Record<string, true> = {};
     for (const name of LORE_COMMAND_NAMES) {

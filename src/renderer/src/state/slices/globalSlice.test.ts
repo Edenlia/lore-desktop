@@ -54,7 +54,12 @@ describe("branchFilter", () => {
   it("setBranchFilter merges a partial update", () => {
     test(initialState, setBranchFilter({ remote: true }), {
       ...initialState,
-      branchFilter: { local: true, remote: true, archived: false },
+      branchFilter: {
+        local: true,
+        remote: true,
+        archived: false,
+        remoteScope: "mine",
+      },
     });
   });
 
@@ -62,12 +67,22 @@ describe("branchFilter", () => {
     test(
       {
         ...initialState,
-        branchFilter: { local: false, remote: false, archived: false },
+        branchFilter: {
+          local: false,
+          remote: false,
+          archived: false,
+          remoteScope: "mine",
+        },
       },
       setBranchFilter({ remote: true }),
       {
         ...initialState,
-        branchFilter: { local: true, remote: true, archived: false },
+        branchFilter: {
+          local: true,
+          remote: true,
+          archived: false,
+          remoteScope: "mine",
+        },
       }
     );
   });
@@ -76,12 +91,22 @@ describe("branchFilter", () => {
     test(
       {
         ...initialState,
-        branchFilter: { local: false, remote: true, archived: false },
+        branchFilter: {
+          local: false,
+          remote: true,
+          archived: false,
+          remoteScope: "mine",
+        },
       },
       setBranchFilter({ remote: false }),
       {
         ...initialState,
-        branchFilter: { local: true, remote: false, archived: false },
+        branchFilter: {
+          local: true,
+          remote: false,
+          archived: false,
+          remoteScope: "mine",
+        },
       }
     );
   });
@@ -94,12 +119,22 @@ describe("branchFilter", () => {
     test(
       {
         ...initialState,
-        branchFilter: { local: true, remote: true, archived: false },
+        branchFilter: {
+          local: true,
+          remote: true,
+          archived: false,
+          remoteScope: "mine",
+        },
       },
       setBranchFilter({ local: false }),
       {
         ...initialState,
-        branchFilter: { local: false, remote: true, archived: false },
+        branchFilter: {
+          local: false,
+          remote: true,
+          archived: false,
+          remoteScope: "mine",
+        },
       }
     );
   });

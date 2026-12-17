@@ -192,6 +192,7 @@ function buildDeps(bridge: PluginBridge) {
   return {
     data: bridge.data,
     commands: bridge.commands,
+    events: bridge.events,
     log: (level: string, args: unknown[]) =>
       bridge.log(level as "info" | "warn" | "error" | "debug", args),
   };

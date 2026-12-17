@@ -90,7 +90,7 @@ import type {
 // unmigrated — so both spellings must still count as local-only.
 const LOCAL_ONLY_REMOTE_URLS = ["lores://localhost", "urcs://localhost"];
 
-function isLocalOnlyRemoteUrl(remoteUrl: string): boolean {
+export function isLocalOnlyRemoteUrl(remoteUrl: string): boolean {
   return LOCAL_ONLY_REMOTE_URLS.includes(
     remoteUrl.trim().toLowerCase().replace(/\/+$/, "")
   );
@@ -134,7 +134,7 @@ function settleLoaded(
   }
 }
 
-async function readRepositoryConfig(
+export async function readRepositoryConfig(
   repositoryPath: string,
   key: "remote_url" | "identity",
   operation?: OperationHandle

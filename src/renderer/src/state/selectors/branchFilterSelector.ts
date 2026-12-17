@@ -31,5 +31,6 @@ export const effectiveBranchFilterSelector = createSelector(
     local: filter.local || !remoteEnabled,
     remote: remoteEnabled,
     archived: filter.archived,
+    remoteScope: filter.remoteScope,
   })
 );

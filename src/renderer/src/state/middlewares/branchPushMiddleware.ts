@@ -198,7 +198,7 @@ export function createBranchPushHandler(
     void dispatchBranchListRefresh(
       storeApi.dispatch,
       repository,
-      { local: "none", remote: "force" },
+      { local: "none", remote: "force", fullRemote: "always" },
       { background: true }
     ).then(() => reconcileViewedBranch(repository));
   };

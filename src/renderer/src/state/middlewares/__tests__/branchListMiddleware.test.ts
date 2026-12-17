@@ -15,6 +15,7 @@
 // @vitest-environment jsdom
 
 import { LoreBranchLocation, LoreEventTag } from "@lore-vcs/sdk/types/enums";
+import { REMOTE_LISTING_DEFERRED } from "@renderer/utils/branchListScope";
 import { registerCancellableRead } from "@renderer/utils/loreReadCancellation";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -22,11 +23,16 @@ import { loreBranchArchive } from "../../actions/loreBranchArchive";
 import { loreBranchCreate } from "../../actions/loreBranchCreate";
 import { loreBranchList } from "../../actions/loreBranchList";
 import { loreBranchListArchived } from "../../actions/loreBranchListArchived";
+import { loreBranchSwitch } from "../../actions/loreBranchSwitch";
 import { loreLoadRepository } from "../../actions/loreLoadRepository";
+import { loreResolveCurrentUser } from "../../actions/loreResolveCurrentUser";
 import { loreRevisionCommit } from "../../actions/loreRevisionCommit";
 import { loreRevisionSync } from "../../actions/loreRevisionSync";
 import { lastLoadedRepositorySelector } from "../../selectors/lastLoadedRepositorySelector";
-import { loreBranchListEnd } from "../../slices/branchesSlice";
+import {
+  loreBranchListEnd,
+  remoteFullListingEntriesDropped,
+} from "../../slices/branchesSlice";
 import { setBranchFilter } from "../../slices/globalSlice";
 import { getRepositoryEntryKey } from "../../slices/repositoriesSlice";
 import { branchListMiddleware } from "../branchListMiddleware";
@@ -36,7 +42,7 @@ import type { IInitialStateType } from "../../slices/branchesSlice";
 import type { SliceRepository } from "../../slices/repositoriesSlice";
 import type { AppDispatch, RootState } from "../../store";
 import type { LoreEventTagLoreEventMap } from "@lore-vcs/sdk/types/events";
-import type { MiddlewareAPI } from "@reduxjs/toolkit";
+import type { MiddlewareAPI, UnknownAction } from "@reduxjs/toolkit";
 
 // Keep the thunk's statics: the middleware matches on .rejected to give a
 // cancelled refresh its turn back.
@@ -201,6 +207,7 @@ describe("branchListMiddleware", () => {
       path: "/repo",
       force: false,
       location: "remote",
+      remoteScope: "mine",
       operation: expect.any(String),
       showDeferredProgress: true,
     });
@@ -248,6 +255,7 @@ describe("branchListMiddleware", () => {
       path: "/repo",
       force: false,
       location: "remote",
+      remoteScope: "mine",
       operation: expect.any(String),
       showDeferredProgress: true,
     });
@@ -285,6 +293,7 @@ describe("branchListMiddleware", () => {
       path: "/other-repo",
       force: false,
       location: "remote",
+      remoteScope: "mine",
       operation: expect.any(String),
       showDeferredProgress: true,
     });
@@ -325,6 +334,7 @@ describe("branchListMiddleware", () => {
       path: "/repo",
       force: false,
       location: "remote",
+      remoteScope: "mine",
       operation: expect.any(String),
       showDeferredProgress: true,
     });
@@ -377,6 +387,7 @@ describe("branchListMiddleware", () => {
       path: "/other-repo",
       force: false,
       location: "remote",
+      remoteScope: "mine",
       operation: expect.any(String),
       showDeferredProgress: true,
     });
@@ -418,6 +429,7 @@ describe("branchListMiddleware", () => {
     expect(loreBranchList).toHaveBeenCalledWith(
       expect.objectContaining({
         location: "remote",
+        remoteScope: "mine",
         showDeferredProgress: true,
         force: true,
       })
@@ -465,6 +477,7 @@ describe("branchListMiddleware", () => {
       expect.objectContaining({
         repositoryId: "repo-1",
         location: "remote",
+        remoteScope: "mine",
         showDeferredProgress: true,
         force: false,
       })
@@ -585,6 +598,7 @@ describe("branchListMiddleware", () => {
       path: "/repo",
       force: true,
       location: "remote",
+      remoteScope: "mine",
       operation: expect.any(String),
       showDeferredProgress: true,
     });
@@ -1235,6 +1249,305 @@ describe("branchListMiddleware", () => {
 
       expect(loreBranchListArchived).not.toHaveBeenCalled();
       expect(dispatch).not.toHaveBeenCalled();
+    });
+  });
+});
+
+describe("[mine-scope] scope and identity wiring", () => {
+  const repo = {
+    id: "repo-1",
+    repositoryPath: "/repo",
+    isLocalOnly: false,
+  } as unknown as SliceRepository;
+
+  // getState returns `before` until next() runs, then `after`.
+  const run = (
+    action: UnknownAction,
+    before: { filter: object; user?: string },
+    after: { filter: object; user?: string }
+  ) => {
+    let reduced = false;
+    const snapshot = () => (reduced ? after : before);
+    const loaded = () =>
+      ({
+        ...repo,
+        currentUser: snapshot().user ? { id: snapshot().user, name: "" } : null,
+      }) as unknown as ReturnType<typeof lastLoadedRepositorySelector>;
+    vi.mocked(lastLoadedRepositorySelector).mockImplementation(loaded);
+    const getState = vi.fn(
+      () =>
+        ({
+          repositories: { list: listOf(repo) },
+          global: { branchFilter: snapshot().filter },
+          branches: { list: {} },
+        }) as unknown as RootState
+    );
+    const storeApi = {
+      getState,
+      dispatch: thunkAwareDispatch(getState),
+    } as unknown as MiddlewareAPI<AppDispatch, RootState>;
+    vi.mocked(loreBranchList).mockClear();
+    branchListMiddleware(storeApi)(() => {
+      reduced = true;
+    })(action);
+  };
+  const mine = { ...REMOTE_ON, remoteScope: "mine" };
+  const all = { ...REMOTE_ON, remoteScope: "all" };
+
+  it("[mine-scope] Mine to All forces a full remote listing", () => {
+    run(
+      setBranchFilter({ remoteScope: "all" }),
+      { filter: mine },
+      { filter: all }
+    );
+    expect(loreBranchList).toHaveBeenCalledTimes(1);
+    expect(loreBranchList).toHaveBeenCalledWith(
+      expect.objectContaining({
+        location: "remote",
+        remoteScope: "all",
+        force: true,
+      })
+    );
+  });
+
+  it("[mine-scope] All to Mine cancels the full listing's queue and lists mine", () => {
+    const fullAbort = vi.fn();
+    const mineAbort = vi.fn();
+    const unregisterFull = registerCancellableRead("branchList", {
+      abort: fullAbort,
+      repositoryPath: "/repo",
+      queueKey: "branchList:remote:repo-1",
+    });
+    const unregisterMine = registerCancellableRead("branchList", {
+      abort: mineAbort,
+      repositoryPath: "/repo",
+      queueKey: "branchList:remote:repo-1:mine",
+    });
+    run(
+      setBranchFilter({ remoteScope: "mine" }),
+      { filter: all },
+      { filter: mine }
+    );
+    unregisterFull();
+    unregisterMine();
+    expect(fullAbort).toHaveBeenCalledTimes(1);
+    expect(mineAbort).not.toHaveBeenCalled();
+    expect(loreBranchList).toHaveBeenCalledWith(
+      expect.objectContaining({
+        location: "remote",
+        remoteScope: "mine",
+        force: true,
+      })
+    );
+  });
+
+  it("[mine-scope] lists mine once the signed-in user becomes known", () => {
+    run(
+      { type: "test/userResolved" },
+      { filter: mine },
+      { filter: mine, user: "me" }
+    );
+    expect(loreBranchList).toHaveBeenCalledTimes(1);
+    expect(loreBranchList).toHaveBeenCalledWith(
+      expect.objectContaining({ location: "remote", remoteScope: "mine" })
+    );
+  });
+
+  it("[mine-scope] does not relist when the user was already known or the scope is All", () => {
+    run(
+      { type: "test/other" },
+      { filter: mine, user: "me" },
+      { filter: mine, user: "me" }
+    );
+    run(
+      { type: "test/userResolved" },
+      { filter: all },
+      { filter: all, user: "me" }
+    );
+    expect(loreBranchList).not.toHaveBeenCalled();
+  });
+});
+
+describe("[mine-scope] remote listing settles with the scope selected", () => {
+  const MINE = { ...REMOTE_ON, remoteScope: "mine" };
+  const ALL = { ...REMOTE_ON, remoteScope: "all" };
+  const arg = { path: "/repo", repositoryId: "repo-1" };
+  const ME_USER = { id: "me", name: "Me" };
+
+  // One middleware instance over mutable state, so a sequence of actions sees
+  // what the reducers would have written between them.
+  const setup = (
+    repoFields: Partial<SliceRepository>,
+    filter: object = MINE
+  ) => {
+    const state = {
+      repo: {
+        id: "repo-1",
+        repositoryPath: "/repo",
+        isLocalOnly: false,
+        ...repoFields,
+      } as SliceRepository,
+      filter,
+    };
+    vi.mocked(lastLoadedRepositorySelector).mockImplementation(
+      () => state.repo as ReturnType<typeof lastLoadedRepositorySelector>
+    );
+    const getState = vi.fn(
+      () =>
+        ({
+          repositories: { list: listOf(state.repo) },
+          global: { branchFilter: state.filter },
+          branches: { list: {} },
+        }) as unknown as RootState
+    );
+    const dispatch = thunkAwareDispatch(getState);
+    // Applied as the reducer would, between the middleware's before/after reads.
+    let reduce: (() => void) | undefined;
+    const handle = branchListMiddleware({
+      getState,
+      dispatch,
+    } as unknown as MiddlewareAPI<AppDispatch, RootState>)(() => reduce?.());
+    vi.mocked(loreBranchList).mockClear();
+    const send = (action: unknown, reducer?: () => void) => {
+      reduce = reducer;
+      handle(action as UnknownAction);
+    };
+    const remoteCalls = () =>
+      vi
+        .mocked(loreBranchList)
+        .mock.calls.map(([a]) => a)
+        .filter((a) => a.location === "remote");
+    return { state, send, dispatch, remoteCalls };
+  };
+
+  const mineDeferred = () =>
+    loreBranchList.fulfilled(REMOTE_LISTING_DEFERRED, "list-1", {
+      ...arg,
+      location: "remote",
+      remoteScope: "mine",
+      force: true,
+    });
+
+  it("waits while the identity lookup is still running", () => {
+    const { send, remoteCalls } = setup({ currentUserRequestId: "who-1" });
+    send(mineDeferred());
+    expect(remoteCalls()).toHaveLength(0);
+  });
+
+  it("lists the full remote once the lookup fulfils with no user", () => {
+    const { state, send, remoteCalls } = setup({
+      currentUserRequestId: "who-1",
+    });
+    send(mineDeferred());
+    state.repo = {
+      ...state.repo,
+      currentUser: null,
+      currentUserRequestId: undefined,
+    };
+    send(loreResolveCurrentUser.fulfilled(null, "who-1", arg));
+    expect(remoteCalls()).toEqual([
+      expect.objectContaining({ remoteScope: "all", force: true }),
+    ]);
+    expect(state.filter).toBe(MINE);
+  });
+
+  it("lists the full remote once the lookup rejects", () => {
+    const { state, send, remoteCalls } = setup({
+      currentUserRequestId: "who-1",
+    });
+    send(mineDeferred());
+    state.repo = { ...state.repo, currentUserRequestId: undefined };
+    send(loreResolveCurrentUser.rejected(new Error("offline"), "who-1", arg));
+    expect(remoteCalls()).toEqual([
+      expect.objectContaining({ remoteScope: "all", force: true }),
+    ]);
+  });
+
+  it("lists the full remote at once when no lookup is running", () => {
+    const { send, remoteCalls } = setup({ currentUser: null });
+    send(mineDeferred());
+    expect(remoteCalls()).toEqual([
+      expect.objectContaining({ remoteScope: "all" }),
+    ]);
+  });
+
+  it("relists as Mine and drops the full-listing entries once a user is known", async () => {
+    const { state, send, dispatch, remoteCalls } = setup({ currentUser: null });
+    send(mineDeferred());
+    vi.mocked(loreBranchList).mockClear();
+
+    send({ type: "test/userResolved" }, () => {
+      state.repo = { ...state.repo, currentUser: { id: "me", name: "Me" } };
+    });
+    expect(remoteCalls()).toEqual([
+      expect.objectContaining({ remoteScope: "mine" }),
+    ]);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(dispatch).toHaveBeenCalledWith(
+      remoteFullListingEntriesDropped({ repositoryId: "repo-1" })
+    );
+  });
+
+  it("relists a deferred first-load Mine listing with All saved once the user is known", () => {
+    const { state, send, remoteCalls } = setup(
+      { currentUserRequestId: "who-1" },
+      ALL
+    );
+    send(mineDeferred());
+    send(loreResolveCurrentUser.fulfilled(ME_USER, "who-1", arg), () => {
+      state.repo = {
+        ...state.repo,
+        currentUser: ME_USER,
+        currentUserRequestId: undefined,
+      };
+    });
+    expect(remoteCalls()).toEqual([
+      expect.objectContaining({ remoteScope: "mine" }),
+    ]);
+  });
+
+  describe("a checkout that cancels a remote listing", () => {
+    const switchArg = {
+      repositoryPath: "/repo",
+      repositoryId: "repo-1",
+      branch: "b",
+    } as Parameters<typeof loreBranchSwitch>[0];
+    const checkoutCancellingRemote = (send: (a: unknown) => void) => {
+      send(loreBranchSwitch.pending("switch-1", switchArg));
+      send(
+        loreBranchList.rejected(
+          Object.assign(new Error("aborted"), { name: "AbortError" }),
+          "list-2",
+          { ...arg, location: "remote", remoteScope: "all" }
+        )
+      );
+    };
+
+    it("retries as All while All is selected", () => {
+      const { send, remoteCalls } = setup({ currentUser: null }, ALL);
+      checkoutCancellingRemote(send);
+      send(
+        loreBranchSwitch.fulfilled(undefined as never, "switch-1", switchArg)
+      );
+      expect(remoteCalls()).toEqual([
+        expect.objectContaining({ remoteScope: "all", force: true }),
+      ]);
+    });
+
+    it("retries as All when the filter changed to All during the checkout", () => {
+      const { state, send, remoteCalls } = setup(
+        { currentUser: { id: "me", name: "Me" } },
+        MINE
+      );
+      checkoutCancellingRemote(send);
+      state.filter = ALL;
+      send(
+        loreBranchSwitch.fulfilled(undefined as never, "switch-1", switchArg)
+      );
+      expect(remoteCalls()).toEqual([
+        expect.objectContaining({ remoteScope: "all", force: true }),
+      ]);
     });
   });
 });

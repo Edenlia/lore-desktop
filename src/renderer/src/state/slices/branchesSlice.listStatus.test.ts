@@ -7,6 +7,7 @@ import reducer, {
   initialState,
   loreBranchListBegin,
   loreBranchListEnd,
+  remoteFullListingEntriesDropped,
 } from "./branchesSlice";
 import { loreBranchList } from "../actions/loreBranchList";
 import { lastLoadedRepositoryBranchListStatusSelector } from "../selectors/lastLoadedRepositorySelector";
@@ -250,5 +251,30 @@ describe("branchesSlice per-location listStatus", () => {
     expect(state.list[repoId].isListingBranches).toBe(true);
     expect(state.list[repoId].hasCompletedBranchList).toBeUndefined();
     expect(state.list[repoId].listStatus?.local.listing).toBe(true);
+  });
+});
+
+describe("remoteFullListingEntriesDropped", () => {
+  it("drops only the full-listing remote entries", () => {
+    const from = {
+      ...initialState,
+      list: {
+        [repoId]: {
+          local: { l: { id: "l" } },
+          remote: {
+            other: { id: "other", source: "all" },
+            own: { id: "own", source: "mine" },
+          },
+        },
+      },
+    } as unknown as typeof initialState;
+
+    const state = reducer(
+      from,
+      remoteFullListingEntriesDropped({ repositoryId: repoId })
+    );
+
+    expect(Object.keys(state.list[repoId].remote)).toEqual(["own"]);
+    expect(Object.keys(state.list[repoId].local)).toEqual(["l"]);
   });
 });

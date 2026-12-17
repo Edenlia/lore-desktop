@@ -66,7 +66,12 @@ interface IRenderOptions {
 export const renderWithBranchStore = (
   ui: ReactElement,
   {
-    filter = { local: true, remote: false, archived: false },
+    filter = {
+      local: true,
+      remote: false,
+      archived: false,
+      remoteScope: "mine",
+    },
     isLocalOnly = false,
     remoteStatus,
     remoteStream = !!remoteStatus?.listing,

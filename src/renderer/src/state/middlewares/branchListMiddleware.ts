@@ -14,6 +14,7 @@ import {
 } from "@renderer/observability/operationRefs";
 import {
   branchListQueueKey,
+  REMOTE_LISTING_DEFERRED,
   type BranchListLocation,
 } from "@renderer/utils/branchListScope";
 import { cancelReads } from "@renderer/utils/loreReadCancellation";
@@ -29,12 +30,16 @@ import {
 import { createSessionLoadedRepository } from "./sessionLoadedRepository";
 import { loreBranchArchive } from "../actions/loreBranchArchive";
 import { loreBranchCreate } from "../actions/loreBranchCreate";
-import { loreBranchList } from "../actions/loreBranchList";
+import {
+  loreBranchList,
+  remoteBranchListMineQueueKey,
+} from "../actions/loreBranchList";
 import { loreBranchListArchived } from "../actions/loreBranchListArchived";
 import { loreBranchMerge } from "../actions/loreBranchMerge";
 import { loreBranchPush } from "../actions/loreBranchPush";
 import { loreBranchSwitch } from "../actions/loreBranchSwitch";
 import { loreLoadRepository } from "../actions/loreLoadRepository";
+import { loreResolveCurrentUser } from "../actions/loreResolveCurrentUser";
 import { loreRevisionCommit } from "../actions/loreRevisionCommit";
 import { loreRevisionSync } from "../actions/loreRevisionSync";
 import {
@@ -45,7 +50,10 @@ import {
   lastLoadedRepositoryIdSelector,
   lastLoadedRepositorySelector,
 } from "../selectors/lastLoadedRepositorySelector";
-import { loreBranchListEnd } from "../slices/branchesSlice";
+import {
+  loreBranchListEnd,
+  remoteFullListingEntriesDropped,
+} from "../slices/branchesSlice";
 import { setBranchFilter } from "../slices/globalSlice";
 import {
   getRepositoryEntryKey,
@@ -64,7 +72,12 @@ function isServerOnlyBranch(
   if (!repo) return false;
   const named = (entries: Record<string, { name: string }>) =>
     Object.values(entries).some((b) => b.name === name);
-  return named(repo.remote) && !named(repo.local);
+  if (named(repo.local)) return false;
+  // The "mine" listing omits other users' branches, so absence from the
+  // remote half proves nothing there.
+  return (
+    named(repo.remote) || branchFilterSelector(state).remoteScope === "mine"
+  );
 }
 
 // Null when there is no lastFetchedBranchesIds yet: an initial load has no
@@ -91,6 +104,22 @@ function repositoryById(
     if (repo && repo.id === repositoryId) return repo;
   }
   return null;
+}
+
+type BranchListRequest = Parameters<typeof loreBranchList>[0];
+
+function repositoryByPath(
+  state: RootState,
+  repositoryPath: string
+): SliceRepository | undefined {
+  return state.repositories.list[
+    getRepositoryEntryKey({ repositoryPath } as SliceRepository)
+  ];
+}
+
+// A lookup in flight may still name the user; otherwise no user is coming.
+function isCurrentUserPending(repo: SliceRepository | undefined): boolean {
+  return !repo?.currentUser?.id && repo?.currentUserRequestId !== undefined;
 }
 
 function refreshTrigger(
@@ -145,6 +174,32 @@ export const branchListMiddleware: Middleware = (
   const switchingPaths: Record<string, true> = Object.create(null);
   const remoteCancelledBySwitch: Record<string, true> = Object.create(null);
   const sessionLoaded = createSessionLoadedRepository(storeApi.getState);
+  // Mine listings deferred while the identity lookup runs, by repository path.
+  const deferredMineListings: Record<string, BranchListRequest> =
+    Object.create(null);
+  // Repositories whose remote half was listed in full because no user is
+  // signed in; once one is known they are listed as Mine.
+  const fullListedWithoutUser: Record<string, true> = Object.create(null);
+
+  // Lists the remote the way the All scope does, so the branch list settles
+  // with no signed-in user, without touching the saved Mine/All choice. With
+  // All saved a startup never streams the full list, so it stays Mine-only.
+  const listFullRemoteWithoutUser = (request: BranchListRequest): void => {
+    const state = storeApi.getState();
+    const loaded = lastLoadedRepositorySelector(state);
+    const filter = branchFilterSelector(state);
+    if (
+      sessionLoaded.isUnloaded() ||
+      loaded?.repositoryPath !== request.path ||
+      loaded.currentUser?.id ||
+      !filter.remote ||
+      filter.remoteScope !== "mine"
+    ) {
+      return;
+    }
+    fullListedWithoutUser[request.path] = true;
+    storeApi.dispatch(loreBranchList({ ...request, remoteScope: "all" }));
+  };
 
   return (next) => async (unknownAction) => {
     const action = unknownAction as UnknownAction;
@@ -180,9 +235,10 @@ export const branchListMiddleware: Middleware = (
       );
     }
 
-    const wasRemoteOn = setBranchFilter.match(action)
-      ? branchFilterSelector(storeApi.getState()).remote
-      : false;
+    const previousFilter = setBranchFilter.match(action)
+      ? branchFilterSelector(storeApi.getState())
+      : null;
+    const wasRemoteOn = previousFilter?.remote ?? false;
 
     // A server-only branch leaves no live listing (the archive drops it from remote
     // at once), so the shrink check below never sees it; reload its tombstone here.
@@ -196,8 +252,69 @@ export const branchListMiddleware: Middleware = (
         ? action.meta.arg
         : null;
 
+    const loadedBefore = lastLoadedRepositorySelector(storeApi.getState());
+
     next(action);
     sessionLoaded.observe(action);
+
+    // The mine listing waits for the signed-in user; list once it is known.
+    // A deferred one is relisted with All saved too: a first load lists Mine.
+    const loadedNow = lastLoadedRepositorySelector(storeApi.getState());
+    const userNow = loadedNow?.currentUser?.id;
+    if (
+      loadedNow &&
+      userNow &&
+      loadedBefore?.id === loadedNow.id &&
+      !loadedBefore.currentUser?.id &&
+      (branchFilterSelector(storeApi.getState()).remoteScope === "mine" ||
+        deferredMineListings[loadedNow.repositoryPath]) &&
+      isRemoteBranchListingEnabledSelector(storeApi.getState())
+    ) {
+      delete deferredMineListings[loadedNow.repositoryPath];
+      const listed = dispatchBranchListRefresh(
+        storeApi.dispatch,
+        loadedNow,
+        branchListRefreshRule("scopeMine"),
+        { background: true }
+      );
+      if (fullListedWithoutUser[loadedNow.repositoryPath]) {
+        delete fullListedWithoutUser[loadedNow.repositoryPath];
+        const repositoryId = loadedNow.id;
+        void Promise.resolve(listed).then(() => {
+          if (branchFilterSelector(storeApi.getState()).remoteScope !== "mine")
+            return;
+          storeApi.dispatch(remoteFullListingEntriesDropped({ repositoryId }));
+        });
+      }
+    }
+
+    if (
+      loreBranchList.fulfilled.match(action) &&
+      action.payload === REMOTE_LISTING_DEFERRED
+    ) {
+      const request = action.meta.arg;
+      if (
+        isCurrentUserPending(
+          repositoryByPath(storeApi.getState(), request.path)
+        )
+      ) {
+        deferredMineListings[request.path] = request;
+      } else {
+        listFullRemoteWithoutUser(request);
+      }
+    }
+    if (
+      loreResolveCurrentUser.fulfilled.match(action) ||
+      loreResolveCurrentUser.rejected.match(action)
+    ) {
+      const { path } = action.meta.arg;
+      const deferred = deferredMineListings[path];
+      const repo = repositoryByPath(storeApi.getState(), path);
+      if (deferred && !isCurrentUserPending(repo)) {
+        delete deferredMineListings[path];
+        if (!repo?.currentUser?.id) listFullRemoteWithoutUser(deferred);
+      }
+    }
 
     // Turning Remote on lists it at once; turning it off issues nothing.
     if (
@@ -235,9 +352,41 @@ export const branchListMiddleware: Middleware = (
     ) {
       const loaded = lastLoadedRepositorySelector(storeApi.getState());
       if (loaded) {
-        const remoteKey = branchListQueueKey("remote", loaded.id);
-        cancelReads("branchList", (read) => read.queueKey === remoteKey);
+        const remoteKeys = [
+          branchListQueueKey("remote", loaded.id),
+          remoteBranchListMineQueueKey(loaded.id),
+        ];
+        cancelReads(
+          "branchList",
+          (read) => !!read.queueKey && remoteKeys.includes(read.queueKey)
+        );
         forgetInFlightListings(loaded.repositoryPath, "remote");
+      }
+    }
+
+    // All lists every remote branch at once; Mine drops a full listing still
+    // running, whose entries the scope no longer shows, and lists the user's own.
+    const filter = branchFilterSelector(storeApi.getState());
+    if (
+      previousFilter?.remote &&
+      filter.remote &&
+      previousFilter.remoteScope !== filter.remoteScope
+    ) {
+      const loaded = lastLoadedRepositorySelector(storeApi.getState());
+      if (loaded && isRemoteBranchListingEnabledSelector(storeApi.getState())) {
+        if (filter.remoteScope === "mine") {
+          const fullKey = branchListQueueKey("remote", loaded.id);
+          cancelReads("branchList", (read) => read.queueKey === fullKey);
+          forgetInFlightListings(loaded.repositoryPath, "remote");
+        }
+        dispatchBranchListRefresh(
+          storeApi.dispatch,
+          loaded,
+          branchListRefreshRule(
+            filter.remoteScope === "all" ? "scopeAll" : "scopeMine"
+          ),
+          { background: true }
+        );
       }
     }
 
@@ -287,7 +436,9 @@ export const branchListMiddleware: Middleware = (
         dispatchBranchListRefresh(
           storeApi.dispatch,
           target,
-          { local: "none", remote: "force" },
+          // Not scopeMine: the retry follows the scope selected now, which may
+          // have changed during the checkout.
+          { local: "none", remote: "force", fullRemote: "always" },
           { background: true }
         );
       }

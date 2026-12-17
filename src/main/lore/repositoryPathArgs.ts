@@ -108,6 +108,9 @@ const PATH_ARG_SCHEMA = {
   revisionCommit: {
     repositoryRelative: ["link", "linkPaths", "layer", "layerPaths"],
   },
+  // Reads through a storage handle; its repository arg is an id, not a path.
+  revisionGraphBranchList: NO_PATHS,
+  revisionGraphBranchResolve: NO_PATHS,
   revisionHistory: NO_PATHS,
   revisionInfo: NO_PATHS,
   // `rootFiles` and `view` are confined to the repository (not used today).

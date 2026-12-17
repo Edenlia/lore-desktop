@@ -85,6 +85,8 @@ function isHandleCall(loreLibCall: string): boolean {
     case "storageOpen":
     case "storageClose":
     case "storageGet":
+    case "revisionGraphBranchList":
+    case "revisionGraphBranchResolve":
     case "revisionTreeLoad":
     case "revisionTreeListChildren":
     case "revisionTreeNodeInfo":

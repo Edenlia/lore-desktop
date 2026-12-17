@@ -6,12 +6,25 @@ import { useAppDispatch, useAppSelector } from "@renderer/state/hooks";
 import { effectiveBranchFilterSelector } from "@renderer/state/selectors/branchFilterSelector";
 import { lastLoadedRepositoryIsLocalOnlySelector } from "@renderer/state/selectors/lastLoadedRepositorySelector";
 import { setBranchFilter } from "@renderer/state/slices/globalSlice";
+import { spacing } from "@renderer/theme/spacing";
 import { memo, useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 
-import type { BranchFilter } from "@renderer/state/slices/globalSlice";
+import type {
+  BranchFilter,
+  RemoteBranchScope,
+} from "@renderer/state/slices/globalSlice";
+import type { CssProps } from "@renderer/theme/styles";
 
-type BranchFilterLocation = keyof BranchFilter;
+type BranchFilterLocation = Exclude<keyof BranchFilter, "remoteScope">;
+
+const REMOTE_SCOPES: ReadonlyArray<RemoteBranchScope> = ["mine", "all"];
+
+const rowStyle: CssProps = {
+  display: "flex",
+  alignItems: "center",
+  gap: spacing(2),
+};
 
 interface IBranchFilterChipsProps {
   locations: ReadonlyArray<BranchFilterLocation>;
@@ -49,10 +62,24 @@ export const BranchFilterChipsConnected = memo(
       [dispatch, pressed, value, visible]
     );
 
+    const scopeValue = useMemo(() => [pressed.remoteScope], [pressed]);
+
+    // The group is multi-select; the one newly pressed is the choice, and
+    // unpressing the current one keeps it.
+    const handleScopeChange = useCallback(
+      (nextValue: string[]) => {
+        const chosen = REMOTE_SCOPES.find(
+          (scope) => scope !== pressed.remoteScope && nextValue.includes(scope)
+        );
+        if (chosen) dispatch(setBranchFilter({ remoteScope: chosen }));
+      },
+      [dispatch, pressed]
+    );
+
     // A single location has nothing to choose between.
     if (visible.length < 2) return null;
 
-    return (
+    const locationChips = (
       <ToggleGroup
         aria-label={t("branches.filter.ariaLabel")}
         size="sm"
@@ -68,6 +95,29 @@ export const BranchFilterChipsConnected = memo(
           />
         ))}
       </ToggleGroup>
+    );
+
+    if (!visible.includes("remote") || !pressed.remote) return locationChips;
+
+    return (
+      <div css={rowStyle}>
+        {locationChips}
+        <ToggleGroup
+          aria-label={t("branches.filter.remoteScope.ariaLabel")}
+          size="sm"
+          gap={4}
+          value={scopeValue}
+          onChange={handleScopeChange}
+        >
+          {REMOTE_SCOPES.map((scope) => (
+            <Toggle
+              key={scope}
+              value={scope}
+              label={t(`branches.filter.remoteScope.${scope}`)}
+            />
+          ))}
+        </ToggleGroup>
+      </div>
     );
   }
 );

@@ -45,6 +45,8 @@ export const LORE_COMMAND_NAMES = [
   "repositoryList",
   "repositoryStatus",
   "revisionCommit",
+  "revisionGraphBranchList",
+  "revisionGraphBranchResolve",
   "revisionHistory",
   "revisionInfo",
   "revisionSync",

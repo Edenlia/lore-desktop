@@ -169,10 +169,11 @@ const inBounds = (bounds: ICullBounds, x: number, y: number): boolean =>
 const edgeInBounds = (
   bounds: ICullBounds,
   fromNode: TGraphNode,
-  toNode: TGraphNode
+  toNode: TGraphNode,
+  toX: number
 ): boolean => {
-  const edgeMinX = Math.min(fromNode.x, toNode.x);
-  const edgeMaxX = Math.max(fromNode.x, toNode.x);
+  const edgeMinX = Math.min(fromNode.x, toX);
+  const edgeMaxX = Math.max(fromNode.x, toX);
   const edgeMinY = Math.min(fromNode.y, toNode.y) - S_SHAPE_Y_OFFSET;
   const edgeMaxY = Math.max(fromNode.y, toNode.y) + S_SHAPE_Y_OFFSET;
   return (
@@ -223,7 +224,9 @@ const baselineElements = (
     const toNode = layout.nodes[edge.to];
     if (!fromNode || !toNode) continue;
     if (!hasColour(fromNode.branchId) || !hasColour(toNode.branchId)) continue;
-    if (edgeInBounds(bounds, fromNode, toNode)) edges.push(edge);
+    if (edgeInBounds(bounds, fromNode, toNode, edge.openEndX ?? toNode.x)) {
+      edges.push(edge);
+    }
   }
 
   const visibleLabelList = visibleLabels(bounds, labels, branchesWithColorById);

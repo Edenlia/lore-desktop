@@ -72,6 +72,36 @@ describe("resolveEdgeAppearance", () => {
     }
   });
 
+  it("an open-ended edge from a rewound revision is drawn like its branch's spine edge, solid in the owner colour, with the branch name as its tooltip and a data-open-start flag", () => {
+    const tip = edgeById[cases.edges.featureTip];
+    const fromNode = layout.nodes[tip.from];
+    const openEnded = {
+      ...tip,
+      id: `${tip.from}-${tip.from}`,
+      to: tip.from,
+      toLane: tip.fromLane,
+      openEndX: fromNode.x - 200,
+    };
+    const spine = resolve(cases.edges.featureSpine, ctxRewound);
+
+    const appearance = resolveEdgeAppearance(
+      openEnded,
+      fromNode,
+      fromNode,
+      ctxRewound
+    );
+
+    expect(resolve(cases.edges.featureTip, ctxRewound)?.color).not.toBe(
+      spine?.color
+    );
+    expect(appearance?.color).toBe(spine?.color);
+    expect(appearance?.thickness).toBe(spine?.thickness);
+    expect(appearance?.isDashed).toBe(false);
+    expect(appearance?.tooltipBranchName).toBe(spine?.tooltipBranchName);
+    expect(appearance?.tooltipBranchName).toBeTruthy();
+    expect(appearance?.attrs["data-open-start"]).toBe("");
+  });
+
   it("returns null when the owner or an endpoint branch has no colour entry, as the culling filter drops it today", () => {
     const edge = edgeById[cases.edges.feature];
     const withoutFeature = {

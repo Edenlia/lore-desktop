@@ -133,6 +133,8 @@ const centredOn = (
   scale,
 });
 
+const OPEN_LINE_VIEWPORT = "open-ended line left of its revision";
+
 const viewportsFor = (layout: TOldLayout) => {
   const wide = { width: 1600, height: 900 };
   const narrow = { width: 1000, height: 700 };
@@ -167,6 +169,19 @@ const viewportsFor = (layout: TOldLayout) => {
     ["resize to a narrower label interval", fit, narrow],
     ["unmeasured container", fit, { width: 0, height: 0 }],
   ];
+  const openEdge = layout.edges.find((edge) => edge.openEndX !== undefined);
+  if (openEdge?.openEndX !== undefined) {
+    cases.push([
+      OPEN_LINE_VIEWPORT,
+      centredOn(
+        openEdge.openEndX + 30,
+        layout.nodes[openEdge.from].y,
+        50,
+        wide
+      ),
+      wide,
+    ]);
+  }
   return cases;
 };
 
@@ -182,6 +197,12 @@ const expectSameRender = (
     const old = renderOld(layout, viewport, dimensions);
     const next = renderNew(view, viewport, dimensions);
     expect(next.culled, name).toEqual(old.culled);
+    if (name === OPEN_LINE_VIEWPORT) {
+      const openEdge = layout.edges.find((edge) => edge.openEndX !== undefined);
+      const shown = Object.values(next.culled.byBranch);
+      expect(shown.flatMap(({ edgeIds }) => edgeIds)).toContain(openEdge?.id);
+      expect(shown.flatMap(({ nodeIds }) => nodeIds)).toEqual([]);
+    }
 
     const oldLabels: Record<string, unknown> = {};
     for (const label of old.labels) oldLabels[labelKey(label)] = label;
@@ -375,7 +396,13 @@ describe("compact layout equivalence", () => {
     (reuseLanes) => {
       const newPath = createNewPath();
       let previousOld: Record<string, number> = {};
-      const seen = { chain: false, merge: false, icons: false, anchor: false };
+      const seen = {
+        chain: false,
+        merge: false,
+        icons: false,
+        anchor: false,
+        openStart: false,
+      };
       steps.forEach((step, index) => {
         const input = inputFor(step, reuseLanes);
         const old = buildOld(input, previousOld);
@@ -393,12 +420,16 @@ describe("compact layout equivalence", () => {
         seen.merge ||= old.edges.some((edge) => edge.isMergeEdge);
         seen.icons ||= old.archiveIcons.length > 0;
         seen.anchor ||= !!input.anchorNodeId;
+        seen.openStart ||= old.edges.some(
+          (edge) => edge.openEndX !== undefined
+        );
       });
       expect(seen).toEqual({
         chain: true,
         merge: true,
         icons: true,
         anchor: true,
+        openStart: reuseLanes,
       });
       expect(history.branches.length).toBeGreaterThan(1500);
     },

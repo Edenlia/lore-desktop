@@ -72,7 +72,7 @@ export const buildEdgeProps = (
   ownerLaneY = 0
 ): TEdgeElementProps => ({
   from,
-  to,
+  to: edge.openEndX === undefined ? to : { ...to, x: edge.openEndX },
   appearance,
   curveShape: edge.shape,
   ownerLaneY,

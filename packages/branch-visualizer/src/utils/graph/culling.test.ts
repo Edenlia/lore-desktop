@@ -442,3 +442,49 @@ describe("culling swap parity", () => {
     );
   });
 });
+
+describe("cullBaseline open-ended edge", () => {
+  const main = makeBranch({ id: "main", name: "main" });
+  const open = makeBranch({
+    id: "open",
+    name: "open",
+    created: 2000,
+    stack: [{ branch: "main", revision: "unloaded" }],
+  });
+  const layout = buildGraphLayout(
+    [
+      makeRevision("m1", "main", 1),
+      makeRevision("m2", "main", 2, ["m1", ""]),
+      makeRevision("o1", "open", 3, ["unloaded", ""]),
+      makeRevision("o2", "open", 4, ["o1", ""]),
+    ],
+    [main, open],
+    null,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    null,
+    null,
+    { reuseLanes: true }
+  );
+  const colours: Record<
+    string,
+    { branch: IBranchListEntry; color: `#${string}` }
+  > = Object.create(null);
+  colours.main = { branch: main, color: "#111111" };
+  colours.open = { branch: open, color: "#222222" };
+  const openEdge = layout.edges.find((edge) => edge.openEndX !== undefined);
+  if (!openEdge || openEdge.openEndX === undefined) throw new Error("edge");
+  const openEndX = openEdge.openEndX;
+  const o1 = layout.nodes.o1;
+  const laneBand = { minY: o1.y, maxY: o1.y };
+  const cull = (minX: number, maxX: number) =>
+    cullBaseline({ minX, maxX, ...laneBand }, layout, [], [], colours).edgeIds;
+
+  it("keeps the open-ended edge when only the part left of its oldest revision is in view, and drops it when the view lies wholly left of its far end", () => {
+    expect(o1.x).toBeGreaterThan(openEndX);
+    expect(cull(openEndX + 1, o1.x - 1)).toContain(openEdge.id);
+    expect(cull(openEndX - 50, openEndX - 1)).not.toContain(openEdge.id);
+  });
+});

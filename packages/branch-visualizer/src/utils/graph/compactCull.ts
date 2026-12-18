@@ -79,7 +79,7 @@ export const cullCompactGraph = ({
     const to = edgeTo[index];
     if (!coloured[nodeBranch[from]] || !coloured[nodeBranch[to]]) continue;
     const fromX = nodeX[from];
-    const toX = nodeX[to];
+    const toX = compact.edgeExtras[index]?.openEndX ?? nodeX[to];
     if (Math.min(fromX, toX) > maxX || Math.max(fromX, toX) < minX) continue;
     const fromY = nodeYAt(view, from);
     const toY = nodeYAt(view, to);

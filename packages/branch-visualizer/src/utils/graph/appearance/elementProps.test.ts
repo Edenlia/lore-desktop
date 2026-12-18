@@ -97,6 +97,25 @@ describe("elementProps", () => {
     return buildLabelProps(appearance, label);
   };
 
+  it("an open-ended edge's props draw a straight line on its lane from the revision to openEndX", () => {
+    const tip = edgeById[cases.edges.featureTip];
+    const from = layout.nodes[tip.from];
+    const openEnded = {
+      ...tip,
+      to: tip.from,
+      toLane: tip.fromLane,
+      openEndX: from.x - 200,
+    };
+    const appearance = cache.get("edge", cases.edges.featureTip);
+    if (!appearance) throw new Error("edge");
+
+    const props = buildEdgeProps(appearance, openEnded, from, from, from.y);
+
+    expect(edgeCssPath(props.from, props.to, openEnded.shape, from.y)).toBe(
+      toCssPath(`M ${from.x},0 L ${from.x - 200},0`)
+    );
+  });
+
   it("edge and label props carry the variables and no stroke, width, dash or fill attributes; node props keep fill and stroke; every fixture element's props equal the expected table; buildNodeProps returns exactly the pinned IGraphNodeProps keys; expectTypeOf shows GraphEdge and BranchLabel props declare no color, thickness, isDashed or fill member", () => {
     for (const [edgeId, want] of Object.entries(expected.edges)) {
       const props = edgeProps(edgeId);

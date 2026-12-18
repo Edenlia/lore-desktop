@@ -44,7 +44,10 @@ export interface ICompactLayout {
   edgeBits: Uint8Array;
   shapes: string[];
   // Sparse: only edges whose id is not `${from}-${to}` or that carry a chain.
-  edgeExtras: Record<number, { id?: string; chain?: string[] }>;
+  edgeExtras: Record<
+    number,
+    { id?: string; chain?: string[]; openEndX?: number }
+  >;
 }
 
 export interface IBranchFocusSlots {
@@ -180,6 +183,9 @@ export const encodeLayout = (
       (edgeExtras[index] ??= {}).id = edge.id;
     }
     if ("chain" in edge) (edgeExtras[index] ??= {}).chain = edge.chain;
+    if (edge.openEndX !== undefined) {
+      (edgeExtras[index] ??= {}).openEndX = edge.openEndX;
+    }
   });
 
   return {

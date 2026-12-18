@@ -18,6 +18,7 @@ import {
   NODE_RADIUS,
   PILL_WIDTH,
 } from "./constants";
+import { CurveShape } from "./edgePath";
 import {
   assignBranchLanesByExtent,
   buildGraphLayout,
@@ -4582,7 +4583,7 @@ describe("computeBranchExtents", () => {
     expect(extents.child).toEqual({ minX: 0, maxX: 80 });
   });
 
-  it("claims a cross-branch merge connector's span in both branches, not just the merging child", () => {
+  it("claims a cross-branch merge connector's span on the merged-from branch only, never on the merging child's", () => {
     const main = makeBranch({ id: "main", name: "main" });
     const feature = makeBranch({ id: "feature", name: "feature" });
     const revisions = [
@@ -4600,10 +4601,41 @@ describe("computeBranchExtents", () => {
 
     const extents = extentsOf(nodes, [main, feature], revisions);
 
-    expect(extents.main).toEqual({ minX: 0, maxX: 200 });
-    // feature reaches back to r3's x: the connector's horizontal run sits on
-    // feature's lane whenever main is packed above it.
+    expect(extents.main).toEqual({ minX: 0, maxX: 80 });
     expect(extents.feature).toEqual({ minX: 80, maxX: 200 });
+  });
+
+  it("keeps a merge target's extent at its own nodes and fork anchor while the merged-from branch reaches the merge revision", () => {
+    const main = makeBranch({ id: "main", name: "main" });
+    const source = makeBranch({
+      id: "source",
+      name: "source",
+      stack: [{ branch: "main", revision: "r1" }],
+    });
+    const target = makeBranch({
+      id: "target",
+      name: "target",
+      stack: [{ branch: "main", revision: "r2" }],
+    });
+    const revisions = [
+      makeRevision("r1", "main"),
+      makeRevision("s1", "source", ["r1", ""]),
+      makeRevision("r2", "main", ["r1", ""]),
+      makeRevision("t1", "target", ["r2", ""]),
+      makeRevision("t2", "target", ["t1", "s1"]),
+    ];
+    const nodes = nodesById([
+      makeRevisionNode("r1", "main", 0),
+      makeRevisionNode("s1", "source", 40),
+      makeRevisionNode("r2", "main", 120),
+      makeRevisionNode("t1", "target", 200),
+      makeRevisionNode("t2", "target", 240),
+    ]);
+
+    const extents = extentsOf(nodes, [main, source, target], revisions);
+
+    expect(extents.target).toEqual({ minX: 120, maxX: 240 });
+    expect(extents.source).toEqual({ minX: 0, maxX: 240 });
   });
 
   it("leaves a branch with no x source out of the result entirely", () => {
@@ -5107,39 +5139,24 @@ describe("reuseLanes", () => {
     expect(result.branchLanes.personal).toBe(3);
   });
 
-  it("keeps a child below its parent when a merge it absorbs puts it ahead of the parent by minX", () => {
-    const z = makeBranch({
-      id: "z",
-      name: "z",
-      created: 2000,
-      stack: [{ branch: "main", revision: "m1" }],
-    });
-    const parent = makeBranch({
-      id: "parent",
-      name: "parent",
-      created: 3000,
-      stack: [{ branch: "main", revision: "m3" }],
-    });
+  it("keeps a child below its parent when an open start puts it ahead of the parent by minX", () => {
+    const root = makeBranch({ id: "root", name: "root", created: 3000 });
     const child = makeBranch({
       id: "child",
       name: "child",
       created: 4000,
-      stack: [{ branch: "parent", revision: "p1" }],
+      stack: [{ branch: "root", revision: "r0-not-loaded" }],
     });
-    // c2 merges z1, which lies left of parent's fork at m3, so child's extent
-    // starts before parent's and the minX sweep reaches child first.
     const result = buildGraphLayout(
       [
         makeRevision("m1", "main"),
-        makeRevision("z1", "z", ["m1", ""]),
+        makeRevision("r1", "root"),
         makeRevision("m2", "main", ["m1", ""]),
         makeRevision("m3", "main", ["m2", ""]),
-        makeRevision("p1", "parent", ["m3", ""]),
-        makeRevision("c1", "child", ["p1", ""]),
-        makeRevision("p2", "parent", ["p1", ""]),
-        makeRevision("c2", "child", ["c1", "z1"]),
+        makeRevision("r2", "root", ["r1", ""]),
+        makeRevision("c1", "child", ["r0-not-loaded", ""]),
       ],
-      [main, z, parent, child],
+      [main, root, child],
       null,
       undefined,
       undefined,
@@ -5150,10 +5167,80 @@ describe("reuseLanes", () => {
       { reuseLanes: true }
     );
 
-    expect(result.nodes.z1.x).toBeLessThan(result.nodes.m3.x);
+    expect(result.nodes["label:child"]).toBeUndefined();
     expect(result.branchLanes.child).toBeGreaterThan(
-      result.branchLanes.parent ?? Number.POSITIVE_INFINITY
+      result.branchLanes.root ?? Number.POSITIVE_INFINITY
     );
+  });
+
+  describe("merge into a branch from a source far to its left", () => {
+    const source = makeBranch({
+      id: "source",
+      name: "source",
+      created: 2000,
+      stack: [{ branch: "main", revision: "m1" }],
+    });
+    const before = makeBranch({
+      id: "before",
+      name: "before",
+      created: 3000,
+      stack: [{ branch: "main", revision: "m2" }],
+    });
+    const target = makeBranch({
+      id: "target",
+      name: "target",
+      created: 4000,
+      stack: [{ branch: "main", revision: "m8" }],
+    });
+    const mergeLayout = (mergeParent: string) =>
+      buildGraphLayout(
+        [
+          makeRevision("m1", "main"),
+          makeRevision("s1", "source", ["m1", ""]),
+          makeRevision("m2", "main", ["m1", ""]),
+          makeRevision("b1", "before", ["m2", ""]),
+          makeRevision("b2", "before", ["b1", ""]),
+          makeRevision("m3", "main", ["m2", ""]),
+          makeRevision("m4", "main", ["m3", ""]),
+          makeRevision("m5", "main", ["m4", ""]),
+          makeRevision("m6", "main", ["m5", ""]),
+          makeRevision("m7", "main", ["m6", ""]),
+          makeRevision("m8", "main", ["m7", ""]),
+          makeRevision("s2", "source", ["s1", ""]),
+          makeRevision("t1", "target", ["m8", ""]),
+          makeRevision("m9", "main", ["m8", ""]),
+          makeRevision("t2", "target", ["t1", mergeParent]),
+        ],
+        [main, source, before, target],
+        null,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        null,
+        null,
+        { reuseLanes: true }
+      );
+
+    it("shares the target's lane with a branch that lies between the merged revision and the target's start", () => {
+      const result = mergeLayout("s1");
+
+      expect(result.nodes.s1.x).toBeLessThan(result.nodes.b1.x);
+      expect(result.branchLanes.target).toBe(result.branchLanes.before);
+      expect(result.branchLanes.source).not.toBe(result.branchLanes.target);
+    });
+
+    it("leaves every branch on the target's lane where it was when the merge parent resolves late", () => {
+      const unresolved = mergeLayout("s1-not-loaded");
+      const resolved = mergeLayout("s1");
+
+      expect(resolved.edges.some((e) => e.isMergeEdge && e.to === "s1")).toBe(
+        true
+      );
+      expect(unresolved.branchLanes.target).toBe(unresolved.branchLanes.before);
+      expect(resolved.branchLanes.target).toBe(unresolved.branchLanes.target);
+      expect(resolved.branchLanes.before).toBe(unresolved.branchLanes.before);
+    });
   });
 
   it("places every branch below its parent across a generated graph", () => {
@@ -5235,6 +5322,352 @@ describe("reuseLanes", () => {
     expect(new Set(Object.values(result.branchLanes)).size).toBeLessThan(
       genBranches.length
     );
+  });
+});
+
+describe("open start with reuseLanes", () => {
+  const main = makeBranch({ id: "main", name: "main", created: 1000 });
+  const early = makeBranch({
+    id: "early",
+    name: "early",
+    created: 2000,
+    stack: [{ branch: "main", revision: "m1" }],
+  });
+  const open = makeBranch({
+    id: "open",
+    name: "open",
+    created: 3000,
+    stack: [{ branch: "main", revision: "mF" }],
+  });
+  const late = makeBranch({
+    id: "late",
+    name: "late",
+    created: 4000,
+    stack: [{ branch: "main", revision: "mC" }],
+  });
+  const branches = [main, early, open, late];
+  const forkRevision = makeRevision("mF", "main");
+
+  const revisionsWithFork = (position: "none" | "oldest" | "middle") => [
+    ...(position === "oldest" ? [forkRevision] : []),
+    makeRevision("m1", "main", position === "oldest" ? ["mF", ""] : ["", ""]),
+    makeRevision("e1", "early", ["m1", ""]),
+    makeRevision("m2", "main", ["m1", ""]),
+    makeRevision("m3", "main", ["m2", ""]),
+    makeRevision("m4", "main", ["m3", ""]),
+    ...(position === "middle" ? [forkRevision] : []),
+    makeRevision("m5", "main", ["m4", ""]),
+    makeRevision("o1", "open", ["mF", ""]),
+    makeRevision("m6", "main", ["m5", ""]),
+    makeRevision("m7", "main", ["m6", ""]),
+    makeRevision("m8", "main", ["m7", ""]),
+    makeRevision("mC", "main", ["m8", ""]),
+    makeRevision("l1", "late", ["mC", ""]),
+  ];
+
+  const build = (
+    revisions: IRevisionData[],
+    reuseLanes = true,
+    layoutBranches = branches
+  ) =>
+    buildGraphLayout(
+      revisions,
+      layoutBranches,
+      null,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      null,
+      null,
+      { reuseLanes }
+    );
+
+  it("does not pack a branch whose fork revision is not loaded after an earlier branch, and does once it is", () => {
+    const unloaded = build(revisionsWithFork("none")).branchLanes;
+    const loaded = build(revisionsWithFork("middle")).branchLanes;
+
+    expect(unloaded.main).toBe(0);
+    expect(unloaded.open).not.toBe(unloaded.early);
+    expect(loaded.main).toBe(0);
+    expect(loaded.open).toBe(loaded.early);
+  });
+
+  it("treats a branch whose parent branch is not known as a normal branch: no open-ended line, and it shares a lane", () => {
+    const orphan = { ...open, stack: [{ branch: "gone", revision: "g1" }] };
+    const revisions = revisionsWithFork("none").map((revision) =>
+      revision.revision === "o1"
+        ? makeRevision("o1", "open", ["g1", ""])
+        : revision
+    );
+
+    const layout = build(revisions, true, [main, early, orphan, late]);
+
+    expect(layout.edges.filter((edge) => edge.openEndX !== undefined)).toEqual(
+      []
+    );
+    expect(layout.branchLanes.open).toBe(layout.branchLanes.early);
+  });
+
+  it("keeps every other branch on its lane when the open-start branch's fork revision loads left of them", () => {
+    const before = build(revisionsWithFork("none")).branchLanes;
+    const after = build(revisionsWithFork("oldest")).branchLanes;
+
+    expect(after.main).toBe(before.main);
+    expect(after.early).toBe(before.early);
+    expect(after.late).toBe(before.late);
+  });
+
+  it("lets a later branch follow an open-start branch on its lane", () => {
+    const lanes = build(revisionsWithFork("none")).branchLanes;
+
+    expect(lanes.late).toBe(lanes.open);
+  });
+
+  it("keeps child-below-parent for an open-start branch", () => {
+    const child = makeBranch({
+      id: "child",
+      name: "child",
+      created: 5000,
+      stack: [{ branch: "open", revision: "o1" }],
+    });
+    const lanes = build(
+      [...revisionsWithFork("none"), makeRevision("c1", "child", ["o1", ""])],
+      true,
+      [...branches, child]
+    ).branchLanes;
+
+    expect(lanes.child).toBeGreaterThan(lanes.open ?? Infinity);
+  });
+
+  const openEndedEdges = (result: ReturnType<typeof build>) =>
+    result.edges.filter((edge) => edge.openEndX !== undefined);
+
+  it("emits one open-ended edge from the open-start branch's oldest revision to one gap left of every node", () => {
+    const result = build(revisionsWithFork("none"));
+    const minNodeX = Math.min(
+      ...Object.values(result.nodes).map((node) => node.x)
+    );
+
+    expect(openEndedEdges(result)).toEqual([
+      {
+        id: "o1-o1",
+        ownerBranchId: "open",
+        from: "o1",
+        to: "o1",
+        fromLane: result.branchLanes.open,
+        toLane: result.branchLanes.open,
+        shape: CurveShape.L_SHAPE,
+        openEndX: minNodeX - MIN_LANE_REUSE_GAP,
+      },
+    ]);
+  });
+
+  it("treats a non-default root branch whose empty-parent revision is not loaded as open start", () => {
+    const root = makeBranch({ id: "root", name: "root", created: 2500 });
+    const withRoot = (rootLoaded: boolean) => [
+      makeRevision("m1", "main"),
+      makeRevision("e1", "early", ["m1", ""]),
+      ...(rootLoaded ? [makeRevision("r1", "root")] : []),
+      makeRevision("r2", "root", ["r1", ""]),
+      makeRevision("m2", "main", ["m1", ""]),
+      makeRevision("m3", "main", ["m2", ""]),
+    ];
+    const rootBranches = [main, early, root];
+
+    const unloaded = build(withRoot(false), true, rootBranches);
+    const loaded = build(withRoot(true), true, rootBranches);
+
+    expect(unloaded.branchLanes.root).not.toBe(unloaded.branchLanes.early);
+    expect(openEndedEdges(unloaded).map((edge) => edge.ownerBranchId)).toEqual([
+      "root",
+    ]);
+    expect(
+      Object.values(loaded.nodes).some(
+        (n) => n.type === GraphNodeType.BRANCH_LABEL && n.branchId === "root"
+      )
+    ).toBe(true);
+    expect(openEndedEdges(loaded)).toEqual([]);
+  });
+
+  it("does not let the open-ended edge mark its revision as a merging point", () => {
+    const result = build(
+      revisionsWithFork("none").map((revision) =>
+        revision.revision === "o1"
+          ? makeRevision("o1", "open", ["mF", "e1"])
+          : revision
+      )
+    );
+    const node = result.nodes.o1;
+
+    expect(node.type === GraphNodeType.REVISION && node.isMergingPoint).toBe(
+      false
+    );
+  });
+
+  it("drops the open-ended edge once the fork revision loads", () => {
+    expect(openEndedEdges(build(revisionsWithFork("middle")))).toEqual([]);
+  });
+
+  it("never emits an open-ended edge for the default branch", () => {
+    const revisions = revisionsWithFork("none").map((revision) =>
+      revision.revision === "m1"
+        ? makeRevision("m1", "main", ["m0", ""])
+        : revision
+    );
+
+    const owners = openEndedEdges(build(revisions)).map(
+      (edge) => edge.ownerBranchId
+    );
+
+    expect(owners).not.toContain("main");
+  });
+
+  it("leaves lanes and edges as before when reuseLanes is off", () => {
+    const result = build(revisionsWithFork("none"), false);
+
+    const ordered = orderBranchesForLayout(branches, null);
+    for (const [index, branch] of ordered.entries()) {
+      expect(result.branchLanes[branch.id]).toBe(index);
+    }
+    expect(openEndedEdges(result)).toEqual([]);
+    expect(result.edges.map((edge) => edge.id).sort()).toEqual(
+      [
+        "e1-label:early",
+        "l1-label:late",
+        "label:early-m1",
+        "label:late-mC",
+        "m1-label:main",
+        "m2-m1",
+        "m3-m2",
+        "m4-m3",
+        "m5-m4",
+        "m6-m5",
+        "m7-m6",
+        "m8-m7",
+        "mC-m8",
+      ].sort()
+    );
+  });
+
+  describe("lane search", () => {
+    const run = (
+      spec: Array<{
+        id: string;
+        parent?: string;
+        personal?: boolean;
+        minX: number;
+        maxX: number;
+      }>,
+      onMinXRead?: () => void
+    ) => {
+      const list = spec.map(({ id, parent, personal }) =>
+        makeBranch({
+          id,
+          name: id,
+          category: personal ? BranchCategory.PERSONAL : "default",
+          stack: parent ? [{ branch: parent, revision: `${parent}-rev` }] : [],
+        })
+      );
+      const extents: IBranchExtents = Object.create(null);
+      for (const { id, minX, maxX } of spec) {
+        extents[id] = {
+          get minX() {
+            onMinXRead?.();
+            return minX;
+          },
+          maxX,
+        } as IBranchExtents[string];
+      }
+      return assignBranchLanesByExtent(list, extents, branchesById(list), {});
+    };
+
+    it("places open starts without scanning occupied lanes", () => {
+      const count = 3000;
+      let reads = 0;
+      const spec = Array.from({ length: count }, (_, i) => ({
+        id: `b${i}`,
+        minX: Number.NEGATIVE_INFINITY,
+        maxX: i,
+      }));
+
+      const lanes = run(spec, () => reads++);
+
+      expect(Object.keys(lanes)).toHaveLength(count);
+      expect(reads).toBeLessThan(count * 50);
+    });
+
+    it("places open-start personal branches of one tracked branch without scanning their lanes", () => {
+      const count = 3000;
+      let reads = 0;
+      const spec = [
+        { id: "main", minX: 0, maxX: count },
+        ...Array.from({ length: count }, (_, i) => ({
+          id: `p${i}`,
+          parent: "main",
+          personal: true,
+          minX: Number.NEGATIVE_INFINITY,
+          maxX: i,
+        })),
+      ];
+
+      const lanes = run(spec, () => reads++);
+
+      expect(new Set(Object.values(lanes)).size).toBe(count + 1);
+      expect(reads).toBeLessThan(count * 50);
+    });
+
+    it("checks each occupied lane at most once per branch when short branches follow many open starts", () => {
+      const count = 300;
+      let reads = 0;
+      const spec = [
+        { id: "main", minX: 0, maxX: count * 1000 },
+        ...Array.from({ length: count }, (_, i) => ({
+          id: `open${i}`,
+          parent: "main",
+          minX: Number.NEGATIVE_INFINITY,
+          maxX: count * 1000 + i,
+        })),
+        ...Array.from({ length: count }, (_, i) => ({
+          id: `short${i}`,
+          parent: "main",
+          minX: i * 1000,
+          maxX: i * 1000 + 100,
+        })),
+      ];
+
+      const lanes = run(spec, () => reads++);
+
+      const shortLanes = new Set(
+        Array.from({ length: count }, (_, i) => lanes[`short${i}`])
+      );
+      expect([...shortLanes]).toEqual([count + 1]);
+      expect(reads).toBeLessThan(count * count * 2);
+    });
+
+    it("keeps the lanes of a mixed input", () => {
+      const lanes = run([
+        { id: "main", minX: 0, maxX: 1000 },
+        { id: "a", parent: "main", minX: 0, maxX: 100 },
+        { id: "b", parent: "main", minX: 300, maxX: 400 },
+        { id: "o1", parent: "a", minX: Number.NEGATIVE_INFINITY, maxX: 150 },
+        { id: "o2", minX: Number.NEGATIVE_INFINITY, maxX: 50 },
+        { id: "c", parent: "o1", minX: 600, maxX: 700 },
+        { id: "d", parent: "o2", minX: 80, maxX: 120 },
+        { id: "e", parent: "main", minX: 500, maxX: 900 },
+      ]);
+
+      expect({ ...lanes }).toEqual({
+        main: 0,
+        a: 1,
+        b: 1,
+        c: 3,
+        d: 4,
+        e: 2,
+        o1: 2,
+        o2: 3,
+      });
+    });
   });
 });
 
@@ -5570,5 +6003,241 @@ describe("graph utils layering", () => {
         .map((specifier) => `${path.relative(graphDir, file)} -> ${specifier}`);
     });
     expect(offenders).toEqual([]);
+  });
+});
+
+describe("branch whose first revision comes long after its fork, with reuseLanes", () => {
+  const branches = [
+    makeBranch({ id: "main", name: "main", created: 1000 }),
+    makeBranch({
+      id: "parent",
+      name: "parent",
+      created: 2000,
+      stack: [{ branch: "main", revision: "m1" }],
+    }),
+    makeBranch({
+      id: "child",
+      name: "child",
+      created: 3000,
+      stack: [{ branch: "parent", revision: "p1" }],
+    }),
+    makeBranch({
+      id: "later",
+      name: "later",
+      created: 4000,
+      stack: [{ branch: "main", revision: "m9" }],
+    }),
+  ];
+  const mainRevisions = [2, 3, 4, 5, 6, 7, 8, 9].map((n) =>
+    makeRevision(`m${n}`, "main", [`m${n - 1}`, ""])
+  );
+  const revisions = [
+    makeRevision("m1", "main"),
+    makeRevision("p1", "parent", ["m1", ""]),
+    ...mainRevisions,
+    makeRevision("l1", "later", ["m9", ""]),
+    makeRevision("c1", "child", ["p1", ""]),
+  ];
+
+  it("does not hold the parent's lane out to the child's first revision, where nothing is drawn on it", () => {
+    const { branchLanes, nodes } = buildGraphLayout(
+      revisions,
+      branches,
+      null,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      null,
+      null,
+      { reuseLanes: true }
+    );
+
+    expect(nodes.c1.x).toBeGreaterThan(nodes.l1.x);
+    expect(branchLanes.later).toBe(branchLanes.parent);
+    expect(branchLanes.child).toBeGreaterThan(
+      branchLanes.parent ?? Number.POSITIVE_INFINITY
+    );
+  });
+});
+
+describe("personal branches with reuseLanes", () => {
+  const user = { id: "user-1", name: "User" } as ICurrentUser;
+  const main = makeBranch({ id: "main", name: "main", created: 1000 });
+  const tracked = makeBranch({
+    id: "tracked",
+    name: "tracked",
+    created: 2000,
+    stack: [{ branch: "main", revision: "m1" }],
+  });
+  const filler = makeBranch({
+    id: "filler",
+    name: "filler",
+    created: 3000,
+    stack: [{ branch: "main", revision: "m2" }],
+  });
+  const ofTracked = makeBranch({
+    id: "of-tracked",
+    name: "of-tracked",
+    created: 4000,
+    category: BranchCategory.PERSONAL,
+    stack: [{ branch: "tracked", revision: "t1" }],
+  });
+  const ofMain = makeBranch({
+    id: "of-main",
+    name: "of-main",
+    created: 5000,
+    category: BranchCategory.PERSONAL,
+    stack: [{ branch: "main", revision: "m3" }],
+  });
+  const revisions = [
+    makeRevision("m1", "main"),
+    makeRevision("t1", "tracked", ["m1", ""]),
+    makeRevision("m2", "main", ["m1", ""]),
+    makeRevision("f1", "filler", ["m2", ""]),
+    makeRevision("m3", "main", ["m2", ""]),
+    makeRevision("t2", "tracked", ["t1", ""]),
+    makeRevision("f2", "filler", ["f1", ""]),
+    makeRevision("pt1", "of-tracked", ["t1", ""]),
+    makeRevision("pm1", "of-main", ["m3", ""]),
+  ];
+  const lanesOf = (branches: IBranchListEntry[]) =>
+    buildGraphLayout(
+      revisions,
+      branches,
+      user,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      null,
+      null,
+      { reuseLanes: true }
+    ).branchLanes;
+
+  it("puts a personal branch on the lane right below the branch it tracks and moves the branches that were there down", () => {
+    const without = lanesOf([main, tracked, filler]);
+    const lanes = lanesOf([main, tracked, filler, ofTracked]);
+
+    expect(without).toMatchObject({ main: 0, tracked: 1, filler: 2 });
+    expect(lanes).toMatchObject({
+      main: 0,
+      tracked: 1,
+      "of-tracked": 2,
+      filler: 3,
+    });
+  });
+
+  it("lets a personal branch share the lane below its tracked branch with a branch that ended well before it", () => {
+    const early = makeBranch({
+      id: "early",
+      name: "early",
+      created: 1500,
+      stack: [{ branch: "main", revision: "m1" }],
+    });
+    const mains = [2, 3, 4, 5, 6, 7, 8, 9].map((n) =>
+      makeRevision(`m${n}`, "main", [`m${n - 1}`, ""])
+    );
+    const { branchLanes, nodes } = buildGraphLayout(
+      [
+        makeRevision("m1", "main"),
+        makeRevision("e1", "early", ["m1", ""]),
+        ...mains,
+        makeRevision("pm1", "of-main", ["m9", ""]),
+      ],
+      [main, early, { ...ofMain, stack: [{ branch: "main", revision: "m9" }] }],
+      user,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      null,
+      null,
+      { reuseLanes: true }
+    );
+
+    expect(nodes.pm1.x).toBeGreaterThan(nodes.e1.x);
+    expect(branchLanes).toMatchObject({ main: 0, early: 1, "of-main": 1 });
+  });
+
+  it("keeps a personal branch whose fork is not loaded on the lane below its tracked branch, from the left edge", () => {
+    const early = makeBranch({
+      id: "early",
+      name: "early",
+      created: 1500,
+      stack: [{ branch: "main", revision: "m1" }],
+    });
+    const { branchLanes, edges } = buildGraphLayout(
+      [
+        makeRevision("m1", "main"),
+        makeRevision("e1", "early", ["m1", ""]),
+        makeRevision("m2", "main", ["m1", ""]),
+        makeRevision("pm1", "of-main", ["m0-not-loaded", ""]),
+      ],
+      [
+        main,
+        early,
+        { ...ofMain, stack: [{ branch: "main", revision: "m0-not-loaded" }] },
+      ],
+      user,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      null,
+      null,
+      { reuseLanes: true }
+    );
+
+    expect(branchLanes).toMatchObject({ main: 0, "of-main": 1, early: 2 });
+    expect(
+      edges.some(
+        (e) => e.ownerBranchId === "of-main" && e.openEndX !== undefined
+      )
+    ).toBe(true);
+  });
+
+  it("gives the current user's personal branch the lane right below the tracked branch when another user's overlaps it and forked earlier", () => {
+    const theirs = makeBranch({
+      id: "theirs",
+      name: "theirs",
+      created: 4500,
+      creator: "user-2",
+      category: BranchCategory.PERSONAL,
+      stack: [{ branch: "main", revision: "m1" }],
+    });
+    const lanes = buildGraphLayout(
+      [
+        makeRevision("m1", "main"),
+        makeRevision("m2", "main", ["m1", ""]),
+        makeRevision("m3", "main", ["m2", ""]),
+        makeRevision("th1", "theirs", ["m1", ""]),
+        makeRevision("pm1", "of-main", ["m3", ""]),
+        makeRevision("th2", "theirs", ["th1", ""]),
+      ],
+      [main, theirs, ofMain],
+      user,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      null,
+      null,
+      { reuseLanes: true }
+    ).branchLanes;
+
+    expect(lanes).toMatchObject({ main: 0, "of-main": 1, theirs: 2 });
+  });
+
+  it("puts the default branch's personal branch on the second lane, above every other branch", () => {
+    const lanes = lanesOf([main, tracked, filler, ofTracked, ofMain]);
+
+    expect(lanes).toMatchObject({
+      main: 0,
+      "of-main": 1,
+      tracked: 2,
+      "of-tracked": 3,
+      filler: 4,
+    });
   });
 });

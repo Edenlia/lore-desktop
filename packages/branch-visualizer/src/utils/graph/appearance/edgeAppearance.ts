@@ -81,9 +81,11 @@ export const resolveEdgeAppearance = (
   if (!owner || !fromEntry || !toEntry) return null;
 
   const isArchivedLineage = (edge.chain?.length ?? 0) > 0;
+  const isOpenStart = edge.openEndX !== undefined;
   const isSameBranchEdge = fromNode.branchId === toNode.branchId;
   const isOnTrackedBranch = ctx.trackedBranchId === edge.ownerBranchId;
   const isEdgeSkipped =
+    !isOpenStart &&
     isSameBranchEdge &&
     toNode.type === GraphNodeType.REVISION &&
     (ctx.skippedRevisionIds.has(edge.from) ||
@@ -161,6 +163,7 @@ export const resolveEdgeAppearance = (
       "data-revealed-archived": isRevealedArchived,
       "data-same-branch": isSameBranchEdge,
       "data-interactive": interactive,
+      "data-open-start": isOpenStart,
     }),
     color,
     thickness,

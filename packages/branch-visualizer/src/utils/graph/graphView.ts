@@ -241,6 +241,7 @@ export const edgeAt = (view: IGraphView, index: number): IRenderEdge => {
     edge.isMergeEdge = (bits & EDGE_MERGE_FLAG_TRUE) !== 0;
   }
   if (extra && "chain" in extra) edge.chain = extra.chain;
+  if (extra?.openEndX !== undefined) edge.openEndX = extra.openEndX;
   return edge;
 };
 

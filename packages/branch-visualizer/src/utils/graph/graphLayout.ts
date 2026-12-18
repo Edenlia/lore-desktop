@@ -392,6 +392,22 @@ export const orderBranchesForLayout = (
   return finalBranches;
 };
 
+const hasOpenStart = (
+  branch: IBranchListEntry,
+  nodes: Record<string, TGraphNode>,
+  branchesById: Record<string, IBranchListEntry>,
+  archivedBranches: Record<string, LoreBranchListEntryEventData>
+): boolean => {
+  if (isDefault(branch) || nodes[branchLabelNodeId(branch.id)]) return false;
+  if (!isLabelledBranchCandidate(branch)) return true;
+  return !!walkToVisibleAncestor(
+    branch.stack[0]?.branch,
+    branch.stack[0]?.revision,
+    branchesById,
+    archivedBranches
+  ).ancestor;
+};
+
 export interface IBranchExtent {
   minX: number;
   maxX: number;
@@ -427,12 +443,9 @@ export const computeBranchExtents = (
     absorb(node.branchId, node.x);
   }
 
-  // Both ends of a cross-lane connector claim its horizontal span, because the
-  // lane that carries the span depends on lane order and lanes are not assigned
-  // yet: makeCurvedPath routes along the child's lane when the parent's lane is
-  // shallower, and along the parent's lane otherwise. Claiming only one end
-  // leaves the other free to be packed, and the connector is then drawn through
-  // whatever lands there.
+  // A merge's horizontal run lies on the merged parent's lane or between lanes,
+  // never on the merging child's, so only the parent's branch claims its span;
+  // lane order is not known yet, so it claims it whichever lane ends up deeper.
   // Rendered revisions only. An edge-only revision has no node and getEdges
   // emits nothing for it, so its parents must not widen anyone's extent.
   for (const revision of Object.values(revisionsMap)) {
@@ -441,12 +454,14 @@ export const computeBranchExtents = (
     const branchId = childNode.branchId;
     const resolvedParents =
       resolvedParentsByRevisionId.get(revision.revision) ?? [];
-    for (const { revisionId } of resolvedParents) {
+    for (const { revisionId, viaSpineOnly } of resolvedParents) {
       const parentNode = nodes[revisionId];
       if (!parentNode) continue;
-      absorb(branchId, parentNode.x);
-      if (parentNode.branchId !== branchId) {
+      const isMerge = !viaSpineOnly && parentNode.branchId !== branchId;
+      if (isMerge) {
         absorb(parentNode.branchId, childNode.x);
+      } else {
+        absorb(branchId, parentNode.x);
       }
     }
   }
@@ -479,6 +494,22 @@ export const computeBranchExtents = (
   return extents;
 };
 
+const extendOpenStartsToLeftEdge = (
+  extents: IBranchExtents,
+  orderedBranches: IBranchListEntry[],
+  nodes: Record<string, TGraphNode>,
+  branchesById: Record<string, IBranchListEntry>,
+  archivedBranches: Record<string, LoreBranchListEntryEventData>
+): IBranchExtents => {
+  for (const branch of orderedBranches) {
+    const extent = extents[branch.id];
+    if (extent && hasOpenStart(branch, nodes, branchesById, archivedBranches)) {
+      extent.minX = Number.NEGATIVE_INFINITY;
+    }
+  }
+  return extents;
+};
+
 interface IPlaceableBranch {
   branch: IBranchListEntry;
   extent: IBranchExtent;
@@ -492,7 +523,7 @@ export const assignBranchLanesByExtent = (
   archivedBranches: Record<string, LoreBranchListEntryEventData>
 ): IBranchLanes => {
   const lanes: IBranchLanes = Object.create(null);
-  const placeable: IPlaceableBranch[] = [];
+  let placeable: IPlaceableBranch[] = [];
 
   for (let order = 0; order < orderedBranches.length; order++) {
     const branch = orderedBranches[order];
@@ -504,7 +535,78 @@ export const assignBranchLanesByExtent = (
     }
   }
 
+  placeable.sort((a, b) =>
+    a.extent.minX === b.extent.minX
+      ? a.order - b.order
+      : a.extent.minX - b.extent.minX
+  );
+
+  const trackedIdByPersonalId: Record<string, string> = Object.create(null);
+  const personalByTrackedId: Record<string, IPlaceableBranch[][]> =
+    Object.create(null);
+  for (const entry of placeable) {
+    if (!isPersonal(entry.branch)) continue;
+    const { ancestor } = walkToVisibleAncestor(
+      entry.branch.stack[0]?.branch,
+      entry.branch.stack[0]?.revision,
+      branchesById,
+      archivedBranches
+    );
+    if (!ancestor || isPersonal(ancestor) || !extents[ancestor.id]) continue;
+    trackedIdByPersonalId[entry.branch.id] = ancestor.id;
+    const subLanes = (personalByTrackedId[ancestor.id] ??= []);
+    const { minX } = entry.extent;
+    const subLane =
+      minX === Number.NEGATIVE_INFINITY
+        ? undefined
+        : subLanes.find(
+            (entries) =>
+              entries[entries.length - 1].extent.maxX + MIN_LANE_REUSE_GAP <
+              minX
+          );
+    if (subLane) {
+      subLane.push(entry);
+    } else {
+      subLanes.push([entry]);
+    }
+  }
+  const firstOrder = (entries: IPlaceableBranch[]) =>
+    Math.min(...entries.map(({ order }) => order));
+  for (const subLanes of Object.values(personalByTrackedId)) {
+    subLanes.sort((a, b) => firstOrder(a) - firstOrder(b));
+  }
+  placeable = placeable.filter(
+    ({ branch }) => trackedIdByPersonalId[branch.id] === undefined
+  );
+
   const occupantMaxX: number[] = [];
+  const reservedByLane: IBranchExtent[][] = [];
+
+  // Needs MIN_LANE_REUSE_GAP of clear space, not merely non-overlap: two
+  // branches butted together on one lane render as a single track whose
+  // colour changes, with nothing marking where one ends.
+  const isClear = (lane: number, { minX, maxX }: IBranchExtent) =>
+    (occupantMaxX[lane] === undefined ||
+      occupantMaxX[lane] + MIN_LANE_REUSE_GAP < minX) &&
+    !reservedByLane[lane]?.some(
+      (reserved) =>
+        maxX + MIN_LANE_REUSE_GAP >= reserved.minX &&
+        reserved.maxX + MIN_LANE_REUSE_GAP >= minX
+    );
+
+  const personalFitsBelow = (trackedId: string, lane: number) =>
+    (personalByTrackedId[trackedId] ?? []).every((entries, subLane) =>
+      entries.every(({ extent }) => isClear(lane + 1 + subLane, extent))
+    );
+
+  const placePersonalBelow = (trackedId: string, lane: number) => {
+    (personalByTrackedId[trackedId] ?? []).forEach((entries, subLane) => {
+      for (const { branch, extent } of entries) {
+        lanes[branch.id] = lane + 1 + subLane;
+        (reservedByLane[lane + 1 + subLane] ??= []).push(extent);
+      }
+    });
+  };
 
   // Pinned before the sweep rather than overridden after it, so the default
   // branch cannot end up sharing a lane with a branch it overlaps.
@@ -519,13 +621,8 @@ export const assignBranchLanesByExtent = (
     const [pinned] = placeable.splice(defaultIndex, 1);
     lanes[pinned.branch.id] = 0;
     occupantMaxX[0] = Number.POSITIVE_INFINITY;
+    placePersonalBelow(pinned.branch.id, 0);
   }
-
-  placeable.sort((a, b) =>
-    a.extent.minX === b.extent.minX
-      ? a.order - b.order
-      : a.extent.minX - b.extent.minX
-  );
 
   const unplacedById: Record<string, IPlaceableBranch> = Object.create(null);
   for (const entry of placeable) {
@@ -547,10 +644,12 @@ export const assignBranchLanesByExtent = (
       archivedBranches
     );
     // Child-below-parent needs the parent's lane first, and a child can sort
-    // ahead of its parent (a merge it absorbs may lie left of the parent's first
-    // node). Placing out of minX order is still collision-free: a lane only
-    // accepts a branch starting past everything already on it.
-    const pendingParent = ancestor ? unplacedById[ancestor.id] : undefined;
+    // ahead of its parent (an open start sorts first). Placing out of minX order
+    // is still collision-free: a lane only accepts a branch starting past
+    // everything already on it.
+    const pendingParent = ancestor
+      ? unplacedById[trackedIdByPersonalId[ancestor.id] ?? ancestor.id]
+      : undefined;
     if (pendingParent) place(pendingParent);
 
     // A parent with no extent renders nothing, so there is nothing to order
@@ -560,18 +659,13 @@ export const assignBranchLanesByExtent = (
     const parentLane =
       ancestor && laidOutIds.has(ancestor.id) ? lanes[ancestor.id] : undefined;
 
-    const highWater = occupantMaxX.length;
+    const highWater = Math.max(occupantMaxX.length, reservedByLane.length);
     let chosen = highWater;
+    const scanFrom = parentLane === undefined ? 0 : parentLane + 1;
+    const scanTo = extent.minX === Number.NEGATIVE_INFINITY ? 0 : highWater;
     // Strictly below the parent, then the nearest free lane to it.
-    for (
-      let lane = parentLane === undefined ? 0 : parentLane + 1;
-      lane < highWater;
-      lane++
-    ) {
-      // Needs MIN_LANE_REUSE_GAP of clear space, not merely non-overlap: two
-      // branches butted together on one lane render as a single track whose
-      // colour changes, with nothing marking where one ends.
-      if (occupantMaxX[lane] + MIN_LANE_REUSE_GAP < extent.minX) {
+    for (let lane = scanFrom; lane < scanTo; lane++) {
+      if (isClear(lane, extent) && personalFitsBelow(branch.id, lane)) {
         chosen = lane;
         break;
       }
@@ -579,6 +673,7 @@ export const assignBranchLanesByExtent = (
 
     lanes[branch.id] = chosen;
     occupantMaxX[chosen] = extent.maxX;
+    placePersonalBelow(branch.id, chosen);
   };
 
   for (const entry of placeable) {
@@ -883,6 +978,46 @@ const getEdges = (
       edge.chain = hiddenChain;
     }
     edges.push(edge);
+  }
+  return edges;
+};
+
+const getOpenStartEdges = (
+  nodes: Record<string, TGraphNode>,
+  orderedBranches: IBranchListEntry[],
+  branchesById: Record<string, IBranchListEntry>,
+  archivedBranches: Record<string, LoreBranchListEntryEventData>
+): IRenderEdge[] => {
+  let minNodeX = Number.POSITIVE_INFINITY;
+  const leftmostRevisionByBranchId: Record<string, TGraphNode> =
+    Object.create(null);
+  for (const node of Object.values(nodes)) {
+    if (node.x < minNodeX) minNodeX = node.x;
+    if (node.type !== GraphNodeType.REVISION) continue;
+    const leftmost = leftmostRevisionByBranchId[node.branchId];
+    if (!leftmost || node.x < leftmost.x) {
+      leftmostRevisionByBranchId[node.branchId] = node;
+    }
+  }
+  const edges: IRenderEdge[] = [];
+  for (const branch of orderedBranches) {
+    const leftmost = leftmostRevisionByBranchId[branch.id];
+    if (
+      !leftmost ||
+      !hasOpenStart(branch, nodes, branchesById, archivedBranches)
+    ) {
+      continue;
+    }
+    edges.push({
+      id: `${leftmost.id}-${leftmost.id}`,
+      ownerBranchId: branch.id,
+      from: leftmost.id,
+      to: leftmost.id,
+      fromLane: leftmost.lane,
+      toLane: leftmost.lane,
+      shape: CurveShape.L_SHAPE,
+      openEndX: minNodeX - MIN_LANE_REUSE_GAP,
+    });
   }
   return edges;
 };
@@ -1478,13 +1613,19 @@ export const buildGraphLayout = (
   const branchLanes = reuseLanes
     ? assignBranchLanesByExtent(
         orderedBranches,
-        computeBranchExtents(
-          nodes,
+        extendOpenStartsToLeftEdge(
+          computeBranchExtents(
+            nodes,
+            orderedBranches,
+            revisionsMap,
+            branchesById,
+            archivedBranches,
+            resolvedParentsByRevisionId
+          ),
           orderedBranches,
-          revisionsMap,
+          nodes,
           branchesById,
-          archivedBranches,
-          resolvedParentsByRevisionId
+          archivedBranches
         ),
         branchesById,
         archivedBranches
@@ -1506,6 +1647,16 @@ export const buildGraphLayout = (
   assignBranchingNodes(nodes, edges, allBranches, branchesById);
 
   applyPositionOffset(nodes, revisions, previousPositions, anchorNodeId);
+  if (reuseLanes) {
+    edges.push(
+      ...getOpenStartEdges(
+        nodes,
+        orderedBranches,
+        branchesById,
+        archivedBranches
+      )
+    );
+  }
 
   const archiveIcons = computeArchiveIcons(
     archivedBranches,

@@ -13,6 +13,10 @@ All notable changes to `@lore-vcs/branch-visualizer`. The format follows [Keep a
 - Loading a repository with thousands of remote branches no longer freezes the graph. The layout worker keeps the revisions and the full layout, receives only what changed between builds, builds only the newest request when several arrive during a build, and sends back the drawn geometry as compact transferred arrays without revision data. Old layouts are no longer kept in memory after newer ones replace them. The drawn graph is unchanged, and hosts that install their own worker with `setGraphLayoutWorkerFactory` need no change.
 - Panning the graph on a repository with thousands of branches no longer stutters. The visible area is recalculated once per 200 pixels of movement instead of on every mouse move, each of which walked the whole graph.
 - With `revisionBatchSize` set, the first walk of each branch other than the current one waits for the current branch's first batch and stops at its oldest revision, as without the prop. Each branch used to load a full batch at startup, which on repositories with thousands of branches ran the graph out of memory.
+- With `reuseLanes`, a branch whose start is not loaded yet no longer shares a lane after an earlier branch. Its lane is kept free from the left edge, and a line continues left from its oldest loaded revision to show that its history goes on. Hovering the line shows the branch name.
+- With `reuseLanes`, a merge no longer reserves the target branch's lane back to the merged revision, so branches share lanes more often, and a merge source that loads late no longer moves the branches that share the target's lane.
+- With `reuseLanes`, a branch whose first commit comes long after its fork no longer keeps its parent's lane reserved out to that commit, so a later branch can follow the parent on its lane.
+- With `reuseLanes`, a personal branch is always on the lane right below the branch it tracks, as it is without `reuseLanes`. Other branches still share that lane before and after it.
 
 ## [2.4.0] - 2026-12-14
 

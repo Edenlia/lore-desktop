@@ -10,6 +10,7 @@ import type {
 export interface IRenderEdge extends IGraphEdge {
   id: string;
   ownerBranchId: string;
+  openEndX?: number;
 }
 
 export interface IRenderArchiveIcon extends IArchiveIcon {

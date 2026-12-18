@@ -43,6 +43,7 @@
       "call:repository.users",
       "call:repository.refreshBranches",
       "call:repository.setRemoteBranchesEnabled",
+      "call:repository.setRemoteBranchScope",
       "call:repository.switch",
       "call:repository.archive",
       "call:repository.restore",

@@ -886,6 +886,23 @@ export const repository = defineRendererDomain({
       host.dispatch(setBranchFilter({ remote: args.enabled === true }));
     },
 
+    "repository.setRemoteBranchScope": async (
+      host: RendererCommandHost,
+      args: { scope: "mine" | "all" }
+    ) => {
+      const repo = getActiveRepo(host.getState());
+      if (!repo) throw new Error("no repository loaded");
+      if (repo.isLocalOnly) throw new Error("repository has no server");
+      const scope: unknown = args?.scope;
+      if (scope !== "mine" && scope !== "all") {
+        throw new Error('scope must be "mine" or "all"');
+      }
+      // Re-saving "mine" disowns the in-flight Mine listing, and the middleware
+      // only relists on a real change, so a repeat would truncate the list.
+      if (branchFilterSelector(host.getState()).remoteScope === scope) return;
+      host.dispatch(setBranchFilter({ remoteScope: scope }));
+    },
+
     "repository.users": async (
       host: RendererCommandHost,
       args: { userIds: string[] }

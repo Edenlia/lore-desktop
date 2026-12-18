@@ -111,6 +111,11 @@ export interface RepositoryCommands {
     args: { enabled: boolean };
     result: void;
   };
+  // Sets the user's saved remote scope, shared with the host's Branches page.
+  "repository.setRemoteBranchScope": {
+    args: { scope: "mine" | "all" };
+    result: void;
+  };
   "repository.users": {
     args: { userIds: string[] };
     result: Record<string, { name: string } | null>;

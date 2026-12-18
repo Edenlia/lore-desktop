@@ -1,7 +1,13 @@
 // SPDX-FileCopyrightText: 2026 Epic Games, Inc.
 // SPDX-License-Identifier: MIT
 
-import { ProgressIndicator, Tag, Text, themeVars } from "@epicgames/eds-react";
+import {
+  Button,
+  ProgressIndicator,
+  Tag,
+  Text,
+  themeVars,
+} from "@epicgames/eds-react";
 import CheckIcon from "@epicgames/eds-react/icons/CheckIcon";
 import ChevronDownIcon from "@epicgames/eds-react/icons/ChevronDownIcon";
 import ChevronRightIcon from "@epicgames/eds-react/icons/ChevronRightIcon";
@@ -73,6 +79,14 @@ const nestedListStyle: CSSProperties = {
 };
 
 const emptyContainerStyle: CSSProperties = { padding: "8px 16px" };
+
+const remoteScopeHintStyle: CSSProperties = {
+  display: "flex",
+  flexDirection: "column",
+  alignItems: "flex-start",
+  gap: 4,
+  padding: "8px 16px",
+};
 
 const twistyContainerStyle: CSSProperties = {
   width: TWISTY_WIDTH,
@@ -257,6 +271,9 @@ export interface BranchSidebarProps {
   readonly onSwitchBranch?: (branch: BranchInfo) => void;
   readonly onMergeBranch?: (branch: BranchInfo) => void;
   readonly onRequestDelete?: (branch: BranchInfo) => void;
+  // Set while Only mine is listing no remote branches; shows a hint whose
+  // action broadens the scope to All.
+  readonly onShowAllRemote?: () => void;
 }
 
 export interface BranchRevealRequest {
@@ -281,6 +298,7 @@ export function BranchSidebar({
   onSwitchBranch,
   onMergeBranch,
   onRequestDelete,
+  onShowAllRemote,
 }: BranchSidebarProps): JSX.Element {
   const { t, i18n } = useBranchExplorerTranslation();
   // buildBranchTree translates the `[Archived]` labels off the plugin's i18n
@@ -497,11 +515,23 @@ export function BranchSidebar({
   );
   const closeMenu = useCallback(() => setMenu(null), []);
 
+  const remoteScopeHint = onShowAllRemote ? (
+    <div style={remoteScopeHintStyle}>
+      <Text variant="uiSM">{t("sidebar.onlyMineHint")}</Text>
+      <Button variant="ghost" size="sm" onClick={onShowAllRemote}>
+        {t("sidebar.showAllRemote")}
+      </Button>
+    </div>
+  ) : null;
+
   if (tree.length === 0) {
     return (
-      <div style={emptyContainerStyle}>
-        <Text variant="uiSM">{t("sidebar.noBranches")}</Text>
-      </div>
+      <>
+        {remoteScopeHint}
+        <div style={emptyContainerStyle}>
+          <Text variant="uiSM">{t("sidebar.noBranches")}</Text>
+        </div>
+      </>
     );
   }
 
@@ -538,6 +568,7 @@ export function BranchSidebar({
 
   return (
     <>
+      {remoteScopeHint}
       <ul style={listStyle} ref={listRef}>
         {shouldVirtualize ? (
           <>

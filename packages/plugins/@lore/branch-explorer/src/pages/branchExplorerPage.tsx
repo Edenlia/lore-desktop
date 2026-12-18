@@ -40,7 +40,10 @@ import { HostIpcProvider } from "../adapter/HostIpcProvider";
 import { BranchSidebar } from "../components/BranchSidebar";
 import { renderGraphMenu } from "../components/graphMenus";
 import { NewBranchModal } from "../components/NewBranchModal";
-import { RemoteBranchesControl } from "../components/RemoteBranchesControl";
+import {
+  RemoteBranchesControl,
+  type RemoteBranchScope,
+} from "../components/RemoteBranchesControl";
 import { RestoreBranchDialog } from "../components/RestoreBranchDialog";
 import { SidebarResizeHandle } from "../components/SidebarResizeHandle";
 import branchExplorerI18n, { useBranchExplorerTranslation } from "../i18n";
@@ -137,12 +140,24 @@ const toolbarStyle: CSSProperties = {
   display: "flex",
   alignItems: "center",
   justifyContent: "space-between",
+  flexWrap: "wrap",
   gap: 8,
   padding: "8px 12px",
   borderBottom: `1px solid ${themeVars.color.border.subtle}`,
 };
 
-const toolbarActionsStyle: CSSProperties = { display: "flex", gap: 8 };
+const toolbarFiltersStyle: CSSProperties = {
+  display: "flex",
+  alignItems: "center",
+  flexWrap: "wrap",
+  gap: 16,
+};
+
+const toolbarActionsStyle: CSSProperties = {
+  display: "flex",
+  gap: 8,
+  marginLeft: "auto",
+};
 
 const bodyStyle: CSSProperties = { display: "flex", flex: 1, minHeight: 0 };
 
@@ -157,8 +172,7 @@ const sidebarStyle: CSSProperties = {
   overflow: "hidden",
 };
 
-// The remote toggle sits outside this scroller so horizontal scrolling never
-// moves it; `position: relative` makes the list's offsetTop scroller-relative.
+// `position: relative` makes the list's offsetTop scroller-relative.
 const sidebarScrollerStyle: CSSProperties = {
   flex: 1,
   minHeight: 0,
@@ -286,6 +300,21 @@ export default function BranchExplorerPage(): JSX.Element {
     };
   }, [deps, store]);
 
+  const [remoteScope, setRemoteScope] = useState<RemoteBranchScope | null>(
+    null
+  );
+  useEffect(() => {
+    const subscription = deps.data.on(
+      "repository.remoteBranchScope",
+      (scope: RemoteBranchScope | null) => {
+        setRemoteScope(scope);
+      }
+    );
+    return () => {
+      subscription.dispose();
+    };
+  }, [deps]);
+
   // Null until the host reports a repository; the control stays hidden then.
   const [localOnly, setLocalOnly] = useState<boolean | null>(null);
   useEffect(() => {
@@ -306,7 +335,7 @@ export default function BranchExplorerPage(): JSX.Element {
         .call("repository.setRemoteBranchesEnabled", { enabled })
         .catch((error: unknown) => {
           deps.log("warn", [
-            "[sidebar] setRemoteBranchesEnabled failed",
+            "[toolbar] setRemoteBranchesEnabled failed",
             error instanceof Error ? error.message : String(error),
           ]);
         });
@@ -314,7 +343,29 @@ export default function BranchExplorerPage(): JSX.Element {
     [deps]
   );
 
+  const onSetRemoteScope = useCallback(
+    (scope: RemoteBranchScope) => {
+      deps.commands
+        .call("repository.setRemoteBranchScope", { scope })
+        .catch((error: unknown) => {
+          deps.log("warn", [
+            "[toolbar] setRemoteBranchScope failed",
+            error instanceof Error ? error.message : String(error),
+          ]);
+        });
+    },
+    [deps]
+  );
+  const onShowAllRemote = useCallback(
+    () => onSetRemoteScope("all"),
+    [onSetRemoteScope]
+  );
+
   const [branches, setBranches] = useState<NewBranchModalBranch[]>([]);
+  // Null until the first complete list; the dedupe below drops `location`.
+  const [hasRemoteBranches, setHasRemoteBranches] = useState<boolean | null>(
+    null
+  );
   // Locally-deleted tombstones, delivered by data.on("repository.archivedBranches")
   // subscription. The sidebar groups orphans of a deleted parent under an [Archived] node.
   const [archivedBranches, setArchivedBranches] = useState<
@@ -390,9 +441,14 @@ export default function BranchExplorerPage(): JSX.Element {
       "repository.branches",
       (list: Branch[] | undefined) => {
         // Undefined until the host's first complete branch list lands; keep
-        // the previous sidebar rather than clearing it.
-        if (!list) return;
+        // the previous sidebar rather than clearing it, but not its remote
+        // count, which would otherwise show the Only mine hint mid-listing.
+        if (!list) {
+          setHasRemoteBranches(null);
+          return;
+        }
         setBranches(dedupeBranchesById(list));
+        setHasRemoteBranches(list.some((b) => b.location === "remote"));
       }
     );
     return () => {
@@ -744,6 +800,14 @@ export default function BranchExplorerPage(): JSX.Element {
     ]
   );
 
+  const showRemoteControl =
+    localOnly === false && hostRemoteEnabled !== "pending";
+  const showOnlyMineHint =
+    showRemoteControl &&
+    hostRemoteEnabled &&
+    remoteScope === "mine" &&
+    hasRemoteBranches === false;
+
   return (
     <div data-testid="branch-explorer-root" style={pageRootStyle}>
       <div
@@ -751,7 +815,17 @@ export default function BranchExplorerPage(): JSX.Element {
         aria-label={t("page.toolbarAriaLabel")}
         style={toolbarStyle}
       >
-        <Text variant="headingMD">{t("page.title")}</Text>
+        <div style={toolbarFiltersStyle}>
+          <Text variant="headingMD">{t("page.title")}</Text>
+          {showRemoteControl ? (
+            <RemoteBranchesControl
+              remoteEnabled={hostRemoteEnabled}
+              onSetRemoteEnabled={onSetRemoteEnabled}
+              remoteScope={remoteScope}
+              onSetRemoteScope={onSetRemoteScope}
+            />
+          ) : null}
+        </div>
         <div style={toolbarActionsStyle}>
           <Button
             onClick={onReloadClick}
@@ -772,12 +846,6 @@ export default function BranchExplorerPage(): JSX.Element {
           style={sidebarStyle}
           ref={sidebarRef}
         >
-          {localOnly === false && hostRemoteEnabled !== "pending" ? (
-            <RemoteBranchesControl
-              remoteEnabled={hostRemoteEnabled}
-              onSetRemoteEnabled={onSetRemoteEnabled}
-            />
-          ) : null}
           <div
             data-testid="branch-explorer-sidebar-scroller"
             style={sidebarScrollerStyle}
@@ -794,6 +862,7 @@ export default function BranchExplorerPage(): JSX.Element {
               onSwitchBranch={handleSwitchBranch}
               onMergeBranch={handleMergeBranch}
               onRequestDelete={handleRequestDelete}
+              onShowAllRemote={showOnlyMineHint ? onShowAllRemote : undefined}
             />
           </div>
         </div>
@@ -834,11 +903,7 @@ export default function BranchExplorerPage(): JSX.Element {
         commands={deps.commands}
         branches={branches}
         onCreated={handleBranchCreated}
-        remoteEnabled={
-          localOnly === false && hostRemoteEnabled !== "pending"
-            ? hostRemoteEnabled
-            : undefined
-        }
+        remoteEnabled={showRemoteControl ? hostRemoteEnabled : undefined}
         onSetRemoteEnabled={onSetRemoteEnabled}
       />
       <RestoreBranchDialog

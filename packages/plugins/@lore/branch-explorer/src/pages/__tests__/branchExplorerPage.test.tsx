@@ -126,7 +126,9 @@ function makeBridge(
 
   // data.on("repository.branches") subscribers — replay-1: fires immediately
   // with the current value, then on every publishBranches call.
-  const branchesSubscribers: Array<(list: readonly Branch[]) => void> = [];
+  const branchesSubscribers: Array<
+    (list: readonly Branch[] | undefined) => void
+  > = [];
   // The adapter also subscribes to data.on("repository.currentRevision").
   const currentRevisionSubscribers: Array<(revision: string | null) => void> =
     [];
@@ -144,6 +146,9 @@ function makeBridge(
   // data.on("repository.remoteBranchesEnabled") subscribers — replay-1.
   const remoteEnabledSubscribers: Array<(enabled: boolean) => void> = [];
   let lastPublishedRemoteEnabled = initialRemoteEnabled;
+  const remoteScopeSubscribers: Array<(scope: "mine" | "all" | null) => void> =
+    [];
+  let lastPublishedRemoteScope: "mine" | "all" | null = null;
 
   // data.get("repository.archivedBranches"): park resolvers; publishArchived
   // drives delivery so the trailing-refetch test can control resolution timing.
@@ -235,6 +240,13 @@ function makeBridge(
       remoteEnabledSubscribers.push(cb as (enabled: boolean) => void);
       queueMicrotask(() =>
         (cb as (enabled: boolean) => void)(lastPublishedRemoteEnabled)
+      );
+      return disposer;
+    }
+    if (key === "repository.remoteBranchScope") {
+      remoteScopeSubscribers.push(cb as (scope: "mine" | "all" | null) => void);
+      queueMicrotask(() =>
+        (cb as (scope: "mine" | "all" | null) => void)(lastPublishedRemoteScope)
       );
       return disposer;
     }
@@ -397,7 +409,7 @@ function makeBridge(
       for (const sub of languageSubscribers) sub(language);
       await flush();
     },
-    publishBranches: async (list: readonly Branch[]) => {
+    publishBranches: async (list: readonly Branch[] | undefined) => {
       lastPublishedBranches = list;
       for (const sub of branchesSubscribers) sub(list);
       await flush();
@@ -410,6 +422,11 @@ function makeBridge(
     publishRemoteEnabled: async (enabled: boolean) => {
       lastPublishedRemoteEnabled = enabled;
       for (const sub of remoteEnabledSubscribers) sub(enabled);
+      await flush();
+    },
+    publishRemoteScope: async (scope: "mine" | "all" | null) => {
+      lastPublishedRemoteScope = scope;
+      for (const sub of remoteScopeSubscribers) sub(scope);
       await flush();
     },
     publishCurrentRevision: async (revision: string | null) => {
@@ -573,6 +590,137 @@ describe("BranchExplorerPage", () => {
       expect(setRemoteCalls(h)).toEqual([
         ["repository.setRemoteBranchesEnabled", { enabled: false }],
       ]);
+    });
+
+    const setScopeCalls = (h: ReturnType<typeof makeBridge>) =>
+      h.commandsCallSpy.mock.calls.filter(
+        ([key]: [string]) => key === "repository.setRemoteBranchScope"
+      );
+    const scopeGroup = () =>
+      screen.queryByRole("group", { name: "Show remote branches" });
+
+    it("renders the Remote toggle in the toolbar, not the branch list", async () => {
+      const h = makeBridge({}, undefined, null, false);
+      await act(async () => {
+        renderWithBridge(<BranchExplorerPage />, h.bridge);
+      });
+
+      const toolbar = screen.getByRole("toolbar");
+      expect(within(toolbar).getByRole("button", { name: "Remote" })).toBe(
+        remoteToggle()
+      );
+      expect(
+        within(screen.getByLabelText("Branch list")).queryByRole("button", {
+          name: "Remote",
+        })
+      ).toBe(null);
+    });
+
+    it("hides the scope chips while Remote is off", async () => {
+      const h = makeBridge({}, undefined, null, false);
+      await act(async () => {
+        renderWithBridge(<BranchExplorerPage />, h.bridge);
+      });
+
+      expect(scopeGroup()).toBe(null);
+    });
+
+    it("shows the active scope once Remote is on, and choosing All or Only mine asks the host to change it", async () => {
+      const h = makeBridge({}, undefined, null, true);
+      await act(async () => {
+        renderWithBridge(<BranchExplorerPage />, h.bridge);
+      });
+      await act(async () => {
+        await h.publishRemoteScope("mine");
+      });
+
+      const group = scopeGroup()!;
+      expect(
+        within(screen.getByRole("toolbar")).getByRole("group", {
+          name: "Show remote branches",
+        })
+      ).toBe(group);
+      const mine = within(group).getByRole("button", { name: "Only mine" });
+      const all = within(group).getByRole("button", { name: "All" });
+      expect(mine.getAttribute("aria-pressed")).toBe("true");
+      expect(all.getAttribute("aria-pressed")).toBe("false");
+
+      fireEvent.click(all);
+      expect(setScopeCalls(h)).toEqual([
+        ["repository.setRemoteBranchScope", { scope: "all" }],
+      ]);
+
+      await act(async () => {
+        await h.publishRemoteScope("all");
+      });
+      expect(all.getAttribute("aria-pressed")).toBe("true");
+      fireEvent.click(mine);
+      expect(setScopeCalls(h).at(-1)).toEqual([
+        "repository.setRemoteBranchScope",
+        { scope: "mine" },
+      ]);
+    });
+
+    it("explains an Only mine list with no remote branches and Show all switches to All", async () => {
+      const h = makeBridge({}, undefined, null, true);
+      await act(async () => {
+        renderWithBridge(<BranchExplorerPage />, h.bridge);
+      });
+      await act(async () => {
+        await h.publishRemoteScope("mine");
+        await h.publishBranches([
+          makeBranch({ id: "b1", name: "main", location: "local" }),
+        ]);
+      });
+
+      const list = screen.getByLabelText("Branch list");
+      fireEvent.click(within(list).getByRole("button", { name: "Show all" }));
+      expect(setScopeCalls(h)).toEqual([
+        ["repository.setRemoteBranchScope", { scope: "all" }],
+      ]);
+    });
+
+    it("shows no Only mine hint while the remote list is still loading", async () => {
+      const h = makeBridge({}, undefined, null, true);
+      await act(async () => {
+        renderWithBridge(<BranchExplorerPage />, h.bridge);
+      });
+      await act(async () => {
+        await h.publishRemoteScope("mine");
+        await h.publishBranches([
+          makeBranch({ id: "b1", name: "main", location: "local" }),
+        ]);
+      });
+      expect(screen.getByRole("button", { name: "Show all" })).toBeTruthy();
+
+      await act(async () => {
+        await h.publishBranches(undefined);
+      });
+      expect(screen.queryByRole("button", { name: "Show all" })).toBe(null);
+      expect(screen.getByText("main")).toBeTruthy();
+    });
+
+    it("shows no Only mine hint once a remote branch is listed or the scope is All", async () => {
+      const h = makeBridge({}, undefined, null, true);
+      await act(async () => {
+        renderWithBridge(<BranchExplorerPage />, h.bridge);
+      });
+      await act(async () => {
+        await h.publishRemoteScope("mine");
+        await h.publishBranches([
+          makeBranch({ id: "b1", name: "main", location: "local" }),
+          makeBranch({ id: "b2", name: "mine", location: "remote" }),
+        ]);
+      });
+      expect(screen.queryByRole("button", { name: "Show all" })).toBe(null);
+
+      await act(async () => {
+        await h.publishRemoteScope("all");
+        await h.publishBranches([
+          makeBranch({ id: "b1", name: "main", location: "local" }),
+        ]);
+      });
+      expect(screen.queryByRole("button", { name: "Show all" })).toBe(null);
     });
 
     it("shows no control for a local-only repository", async () => {
@@ -800,19 +948,6 @@ describe("BranchExplorerPage", () => {
     const scroller = screen.getByTestId("branch-explorer-sidebar-scroller");
     expect(scroller.style.overflow).toBe("auto");
     expect(screen.getByLabelText("Branch list").style.overflow).toBe("hidden");
-  });
-
-  it("keeps the remote toggle outside the horizontal scroller", async () => {
-    const { bridge } = makeBridge();
-
-    await act(async () => {
-      renderWithBridge(<BranchExplorerPage />, bridge);
-    });
-
-    const scroller = screen.getByTestId("branch-explorer-sidebar-scroller");
-    const toggle = screen.getByRole("button", { name: "Remote" });
-    expect(scroller.contains(toggle)).toBe(false);
-    expect(screen.getByLabelText("Branch list").contains(toggle)).toBe(true);
   });
 
   it("isolates the visualizer pane so its overlays cannot stack above host menus", async () => {

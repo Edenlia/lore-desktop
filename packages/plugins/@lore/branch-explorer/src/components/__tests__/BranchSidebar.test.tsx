@@ -640,3 +640,32 @@ describe("BranchSidebar — horizontal scrolling for deep nesting", () => {
     );
   });
 });
+
+describe("BranchSidebar — Only mine hint", () => {
+  it("shows no hint without onShowAllRemote", () => {
+    render(<BranchSidebar branches={[live("main")]} />);
+    expect(screen.queryByRole("button", { name: "Show all" })).toBe(null);
+  });
+
+  it("explains the scope above the list and Show all broadens it", () => {
+    const onShowAllRemote = vi.fn();
+    render(
+      <BranchSidebar
+        branches={[live("main")]}
+        onShowAllRemote={onShowAllRemote}
+      />
+    );
+    expect(
+      screen.getByText("Only your remote branches are shown.")
+    ).toBeTruthy();
+    expect(screen.getByText("main")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Show all" }));
+    expect(onShowAllRemote).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows the hint alongside No branches when the list is empty", () => {
+    render(<BranchSidebar branches={[]} onShowAllRemote={vi.fn()} />);
+    expect(screen.getByText("No branches")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Show all" })).toBeTruthy();
+  });
+});

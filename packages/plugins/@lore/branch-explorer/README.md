@@ -76,6 +76,7 @@ The plugin declares verb-prefixed grants in `package.json` (`plugin.access`):
 - `call:repository.users`
 - `call:repository.refreshBranches`
 - `call:repository.setRemoteBranchesEnabled`
+- `call:repository.setRemoteBranchScope`
 - `call:repository.switch`
 - `call:repository.archive`
 - `call:repository.merge`

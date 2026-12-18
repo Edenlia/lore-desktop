@@ -48,9 +48,10 @@ describe("@lore/branch-explorer manifest access grants", () => {
     expect(access).toContain("data:repository.remoteBranchesEnabled");
     // Without this a Mine/All switch reports branches as archived.
     expect(access).toContain("data:repository.remoteBranchScope");
-    // Without these the sidebar cannot offer the Remote toggle.
+    // Without these the toolbar cannot offer the Remote and scope toggles.
     expect(access).toContain("data:repository.current");
     expect(access).toContain("call:repository.setRemoteBranchesEnabled");
+    expect(access).toContain("call:repository.setRemoteBranchScope");
     expect(access).toContain("call:repository.switch");
     expect(access).toContain("call:repository.create");
   });

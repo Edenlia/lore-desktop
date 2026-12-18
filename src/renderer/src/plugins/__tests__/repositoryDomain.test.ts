@@ -1857,6 +1857,71 @@ describe("repository domain — mutation commands", () => {
     expect(store.getState().global.branchFilter).toEqual(before);
   });
 
+  it("setRemoteBranchScope saves the shared remote scope", async () => {
+    const store = makeStore();
+    seedRepository(store);
+    const host = makeHost(store);
+    const cmd = repository.commands["repository.setRemoteBranchScope"];
+    const impl = typeof cmd === "function" ? cmd : cmd.run;
+    await impl(host, { scope: "all" }, makeCtx());
+    expect(store.getState().global.branchFilter.remoteScope).toBe("all");
+    await impl(host, { scope: "mine" }, makeCtx());
+    expect(store.getState().global.branchFilter.remoteScope).toBe("mine");
+  });
+
+  it("setRemoteBranchScope dispatches nothing when the scope is already saved", async () => {
+    const store = makeStore();
+    seedRepository(store);
+    const host = makeHost(store);
+    const cmd = repository.commands["repository.setRemoteBranchScope"];
+    const impl = typeof cmd === "function" ? cmd : cmd.run;
+    await impl(host, { scope: "mine" }, makeCtx());
+    const dispatchSpy = vi.spyOn(host, "dispatch");
+    await impl(host, { scope: "mine" }, makeCtx());
+    expect(dispatchSpy).not.toHaveBeenCalled();
+  });
+
+  it("setRemoteBranchScope rejects any scope but mine or all", async () => {
+    const store = makeStore();
+    seedRepository(store);
+    const host = makeHost(store);
+    const cmd = repository.commands["repository.setRemoteBranchScope"];
+    const impl = typeof cmd === "function" ? cmd : cmd.run;
+    const before = store.getState().global.branchFilter;
+    for (const scope of ["everyone", "", null, undefined, 1]) {
+      await expect(
+        impl(host, { scope } as unknown as { scope: "mine" }, makeCtx())
+      ).rejects.toThrow('scope must be "mine" or "all"');
+    }
+    await expect(
+      impl(host, undefined as unknown as { scope: "mine" }, makeCtx())
+    ).rejects.toThrow('scope must be "mine" or "all"');
+    expect(store.getState().global.branchFilter).toEqual(before);
+  });
+
+  it("setRemoteBranchScope throws with no repository", async () => {
+    const store = makeStore();
+    const host = makeHost(store);
+    const cmd = repository.commands["repository.setRemoteBranchScope"];
+    const impl = typeof cmd === "function" ? cmd : cmd.run;
+    await expect(impl(host, { scope: "all" }, makeCtx())).rejects.toThrow(
+      "no repository loaded"
+    );
+  });
+
+  it("setRemoteBranchScope refuses a repository with no server", async () => {
+    const store = makeStore();
+    seedLocalOnlyRepository(store);
+    const host = makeHost(store);
+    const cmd = repository.commands["repository.setRemoteBranchScope"];
+    const impl = typeof cmd === "function" ? cmd : cmd.run;
+    const before = store.getState().global.branchFilter;
+    await expect(impl(host, { scope: "all" }, makeCtx())).rejects.toThrow(
+      "repository has no server"
+    );
+    expect(store.getState().global.branchFilter).toEqual(before);
+  });
+
   it("refreshBranches forces both", async () => {
     const store = makeStore();
     seedRepository(store);

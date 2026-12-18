@@ -3,12 +3,16 @@
 
 // @vitest-environment jsdom
 
+import { spacing } from "@renderer/theme/spacing";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import type { SliceRepository } from "@renderer/state/slices/repositoriesSlice";
 import type { Ref } from "react";
 
+const searchProps = vi.hoisted(() => ({
+  current: null as { css?: object } | null,
+}));
 const tableProps = vi.hoisted(() => ({
   current: null as { repos: SliceRepository[]; emptyTitle?: string } | null,
 }));
@@ -22,23 +26,27 @@ vi.mock("redux-first-history", () => ({ push: vi.fn() }));
 // instead of onChange("").
 vi.mock("@epicgames/eds-react", () => ({
   SearchInput: (props: {
+    css?: object;
     label: string;
     clearLabel: string;
     value: string;
     onChange: (value: string) => void;
     onClear?: () => void;
     inputProps?: { ref?: Ref<HTMLInputElement> };
-  }) => (
-    <>
-      <input
-        {...props.inputProps}
-        aria-label={props.label}
-        value={props.value}
-        onChange={(e) => props.onChange(e.target.value)}
-      />
-      <button onClick={props.onClear}>{props.clearLabel}</button>
-    </>
-  ),
+  }) => {
+    searchProps.current = props;
+    return (
+      <>
+        <input
+          {...props.inputProps}
+          aria-label={props.label}
+          value={props.value}
+          onChange={(e) => props.onChange(e.target.value)}
+        />
+        <button onClick={props.onClear}>{props.clearLabel}</button>
+      </>
+    );
+  },
 }));
 vi.mock("@renderer/components/connected/CloneRepositoryModalConnected", () => ({
   CloneRepositoryModalConnected: () => null,
@@ -161,5 +169,22 @@ describe("RepositoriesRemoteActionsConnected — search input", () => {
     );
 
     expect(screen.getByText('No repositories match "zzz"')).toBeTruthy();
+  });
+});
+
+describe("RepositoriesRemoteActionsConnected — header layout", () => {
+  it("gives the header search a minimum width so it cannot collapse beside the New repository button", () => {
+    render(
+      <RepositoriesRemoteActionsConnected
+        {...baseProps}
+        searchValue=""
+        onSearchChange={() => {}}
+      />
+    );
+
+    expect(searchProps.current?.css).toMatchObject({
+      flex: 1,
+      minWidth: spacing(40),
+    });
   });
 });

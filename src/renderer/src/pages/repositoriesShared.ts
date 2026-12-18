@@ -32,9 +32,13 @@ export const mainStyle: CssProps = {
   overflow: "hidden",
 };
 
+// Wraps rather than clipping the New repository button when the content area
+// is too narrow (minimum window size, zoomed in).
 export const mainHeaderStyle: CssProps = {
   display: "flex",
   flexDirection: "row",
+  flexWrap: "wrap",
+  rowGap: spacing(2),
   alignItems: "center",
   padding: spacing(2, 2),
 };
@@ -42,6 +46,7 @@ export const mainHeaderStyle: CssProps = {
 export const mainHeaderActionsStyle: CssProps = {
   marginLeft: "auto",
   display: "flex",
+  flexShrink: 0,
   gap: spacing(1),
 };
 
@@ -54,6 +59,13 @@ export const tableContainerStyle: CssProps = {
 export const searchInputStyle: CssProps = {
   flex: 1,
   margin: spacing(0, 2),
+};
+
+// Without a floor the search shrinks to its icon on narrow windows and its
+// field runs under the New repository button.
+export const mainHeaderSearchInputStyle: CssProps = {
+  ...searchInputStyle,
+  minWidth: spacing(40),
 };
 
 const SEARCH_DEBOUNCE_MS = 300;

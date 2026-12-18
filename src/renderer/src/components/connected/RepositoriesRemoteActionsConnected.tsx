@@ -11,8 +11,8 @@ import { RepositoriesTable } from "@renderer/components/RepositoriesTable";
 import { useFocusOnClear } from "@renderer/hooks/useFocusOnClear";
 import {
   mainHeaderActionsStyle,
+  mainHeaderSearchInputStyle,
   mainHeaderStyle,
-  searchInputStyle,
   tableContainerStyle,
 } from "@renderer/pages/repositoriesShared";
 import { useAppDispatch } from "@renderer/state/hooks";
@@ -92,7 +92,7 @@ export function RepositoriesRemoteActionsConnected({
           onChange={onSearchChange}
           onClear={handleSearchClear}
           inputProps={searchInputProps}
-          css={searchInputStyle}
+          css={mainHeaderSearchInputStyle}
         />
         <div css={mainHeaderActionsStyle}>
           <NewRepositoryDropdownConnected

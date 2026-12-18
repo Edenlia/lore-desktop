@@ -8,6 +8,7 @@ import {
   removeRepository,
   setRepositoriesMissing,
 } from "@renderer/state/slices/repositoriesSlice";
+import { spacing } from "@renderer/theme/spacing";
 import { hashRepositoryPath } from "@shared/hashRepositoryPath";
 import { act, render } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -37,6 +38,7 @@ const harness = vi.hoisted(() => ({
   onLocate: null as ((repo: SliceRepository) => Promise<void>) | null,
   onRemove: null as ((repo: SliceRepository) => Promise<void>) | null,
   tagLabels: [] as string[],
+  searchCss: undefined as object | undefined,
 }));
 
 vi.mock("react-i18next", () => ({
@@ -92,7 +94,10 @@ vi.mock("@epicgames/eds-react", async (importOriginal) => ({
   Button: () => null,
   Chip: () => null,
   ProgressIndicator: () => null,
-  SearchInput: () => null,
+  SearchInput: ({ css }: { css?: object }) => {
+    harness.searchCss = css;
+    return null;
+  },
   Tag: ({ label }: { label: string }) => {
     harness.tagLabels.push(label);
     return null;
@@ -201,6 +206,7 @@ beforeEach(() => {
   harness.onLocate = null;
   harness.onRemove = null;
   harness.tagLabels = [];
+  harness.searchCss = undefined;
   api.checkRepositoryExists.mockReset();
   api.checkRepositoryExists.mockResolvedValue(true);
   api.openRepositoryFolder.mockReset();
@@ -317,6 +323,17 @@ describe("RepositoriesLocalActionsConnected — missing local copy", () => {
     expect(banners()[0].payload).toMatchObject({
       status: "warning",
       message: "repositories.localCopyMissing",
+    });
+  });
+});
+
+describe("RepositoriesLocalActionsConnected — header layout", () => {
+  it("gives the header search a minimum width so it cannot collapse beside the New repository button", () => {
+    renderActions();
+
+    expect(harness.searchCss).toMatchObject({
+      flex: 1,
+      minWidth: spacing(40),
     });
   });
 });

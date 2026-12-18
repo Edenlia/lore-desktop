@@ -21,9 +21,9 @@ import { CenteredContentLayout } from "@renderer/layouts/CenteredContentLayout";
 import {
   layoutStyle,
   mainHeaderActionsStyle,
+  mainHeaderSearchInputStyle,
   mainHeaderStyle,
   mainStyle,
-  searchInputStyle,
   tableContainerStyle,
 } from "@renderer/pages/repositoriesShared";
 import {
@@ -418,7 +418,7 @@ export function RepositoriesLocalActionsConnected({
           onChange={onSearchChange}
           onClear={handleSearchClear}
           inputProps={searchInputProps}
-          css={searchInputStyle}
+          css={mainHeaderSearchInputStyle}
         />
         <div css={mainHeaderActionsStyle}>
           <NewRepositoryDropdownConnected

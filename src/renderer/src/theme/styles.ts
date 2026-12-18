@@ -57,8 +57,11 @@ export const alignedItemsWithSpacingStyle: CssProps = {
   gap: spacing(),
 };
 
+// Lets a long server name in the title break so the header search and
+// New repository button keep their room.
 export const pageTitleStyle: CssProps = {
   paddingRight: spacing(2),
+  overflowWrap: "anywhere",
 };
 
 export const criticalDialogTextStyle: CssProps = {

@@ -5,6 +5,7 @@
 
 import { closePerformanceSettings } from "@renderer/state/slices/performanceSettingsSlice";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -105,6 +106,7 @@ describe("PerformanceSettingsModalConnected", () => {
       sharedStorePath: "",
       useBackgroundService: false,
       serviceRunning: false,
+      serviceStatusKnown: true,
       serviceAvailable: true,
       serviceBinaryPath: "",
     };
@@ -397,6 +399,325 @@ describe("PerformanceSettingsModalConnected", () => {
         }) as HTMLButtonElement
       ).disabled
     ).toBe(true);
+  });
+
+  it("shows the status as unknown when main could not read it", async () => {
+    getPerformanceSettings.mockResolvedValue({
+      ...currentSettings,
+      serviceStatusKnown: false,
+    });
+
+    render(<PerformanceSettingsModalConnected />);
+
+    expect(
+      await screen.findByText("performance.settings.backgroundService.unknown")
+    ).toBeTruthy();
+    expect(
+      screen.queryByText("performance.settings.backgroundService.stopped")
+    ).toBeNull();
+  });
+
+  it("re-reads the service status when the window regains focus", async () => {
+    render(<PerformanceSettingsModalConnected />);
+    await screen.findByText("performance.settings.backgroundService.stopped");
+
+    getPerformanceSettings.mockResolvedValue({
+      ...currentSettings,
+      serviceRunning: true,
+    });
+    fireEvent.focus(window);
+
+    expect(
+      await screen.findByText("performance.settings.backgroundService.running")
+    ).toBeTruthy();
+    expect(getPerformanceSettings).toHaveBeenCalledTimes(2);
+  });
+
+  it("ignores a status refresh that resolves after a change was applied", async () => {
+    render(<PerformanceSettingsModalConnected />);
+    const serviceSwitch = await screen.findByRole("switch", {
+      name: "performance.settings.backgroundService.label",
+    });
+
+    let resolveStale!: (settings: PerformanceSettings) => void;
+    getPerformanceSettings.mockReturnValueOnce(
+      new Promise<PerformanceSettings>((resolve) => {
+        resolveStale = resolve;
+      })
+    );
+    const staleSettings = { ...currentSettings };
+    fireEvent.focus(window);
+    fireEvent.click(serviceSwitch);
+    await screen.findByText("performance.settings.backgroundService.running");
+
+    await act(async () => {
+      resolveStale(staleSettings);
+    });
+
+    expect(serviceSwitch.getAttribute("aria-checked")).toBe("true");
+    expect(
+      screen.getByText("performance.settings.backgroundService.running")
+    ).toBeTruthy();
+  });
+
+  it("re-reads the service status periodically while open", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      render(<PerformanceSettingsModalConnected />);
+      await screen.findByText("performance.settings.backgroundService.stopped");
+
+      getPerformanceSettings.mockResolvedValue({
+        ...currentSettings,
+        serviceRunning: true,
+      });
+      await act(() => vi.advanceTimersByTimeAsync(5_000));
+
+      expect(
+        await screen.findByText(
+          "performance.settings.backgroundService.running"
+        )
+      ).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps the switch on with status stopped when the service was stopped outside the app, and one click turns it off", async () => {
+    currentSettings = {
+      ...currentSettings,
+      useBackgroundService: true,
+      serviceRunning: false,
+      serviceStatusKnown: true,
+    };
+    getPerformanceSettings.mockResolvedValue(currentSettings);
+
+    render(<PerformanceSettingsModalConnected />);
+    const serviceSwitch = await screen.findByRole("switch", {
+      name: "performance.settings.backgroundService.label",
+    });
+
+    expect(serviceSwitch.getAttribute("aria-checked")).toBe("true");
+    expect(
+      screen.getByText("performance.settings.backgroundService.stopped")
+    ).toBeTruthy();
+
+    fireEvent.click(serviceSwitch);
+    await waitFor(() => {
+      expect(setPerformanceSettings).toHaveBeenCalledWith({
+        useBackgroundService: false,
+      });
+    });
+    expect(setPerformanceSettings).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the Shared Store controls when a re-read reports the shared store off", async () => {
+    currentSettings = {
+      ...currentSettings,
+      useSharedStore: true,
+      sharedStorePath: "/Volumes/FastSSD/store",
+    };
+    getPerformanceSettings.mockResolvedValue(currentSettings);
+
+    render(<PerformanceSettingsModalConnected />);
+    const sharedStoreSwitch = await screen.findByRole("switch", {
+      name: "performance.settings.sharedStore.label",
+    });
+    const chooseButton = screen.getByRole("button", {
+      name: "performance.settings.sharedStorePath.choose",
+    });
+    expect(sharedStoreSwitch.getAttribute("aria-checked")).toBe("true");
+    expect((chooseButton as HTMLButtonElement).disabled).toBe(false);
+
+    getPerformanceSettings.mockResolvedValue({
+      ...currentSettings,
+      useSharedStore: false,
+      serviceRunning: true,
+    });
+    fireEvent.focus(window);
+    await screen.findByText("performance.settings.backgroundService.running");
+
+    expect(sharedStoreSwitch.getAttribute("aria-checked")).toBe("true");
+    expect((chooseButton as HTMLButtonElement).disabled).toBe(false);
+    expect(
+      screen.getByRole("button", {
+        name: "performance.settings.sharedStorePath.reset",
+      })
+    ).toBeTruthy();
+  });
+
+  it("takes a re-read's Shared Store fields after a reopen whose load failed", async () => {
+    currentSettings = {
+      ...currentSettings,
+      useSharedStore: true,
+      sharedStorePath: "/Volumes/FastSSD/store",
+    };
+    getPerformanceSettings.mockResolvedValue(currentSettings);
+    const { rerender } = render(<PerformanceSettingsModalConnected />);
+    await screen.findByRole("switch", {
+      name: "performance.settings.sharedStore.label",
+    });
+
+    modalOpen = false;
+    rerender(<PerformanceSettingsModalConnected />);
+    getPerformanceSettings.mockRejectedValueOnce(new Error("load failed"));
+    modalOpen = true;
+    rerender(<PerformanceSettingsModalConnected />);
+    await screen.findByText("performance.settings.loadFailed");
+
+    getPerformanceSettings.mockResolvedValue({
+      ...currentSettings,
+      useSharedStore: false,
+      sharedStorePath: "",
+    });
+    fireEvent.focus(window);
+
+    await waitFor(() => {
+      expect(
+        screen
+          .getByRole("switch", {
+            name: "performance.settings.sharedStore.label",
+          })
+          .getAttribute("aria-checked")
+      ).toBe("false");
+    });
+    expect(
+      screen.queryByRole("button", {
+        name: "performance.settings.sharedStorePath.reset",
+      })
+    ).toBeNull();
+  });
+
+  it("clears the stop-failed alert once a refresh shows the service stopped", async () => {
+    getPerformanceSettings.mockResolvedValue({
+      ...currentSettings,
+      useBackgroundService: true,
+      serviceRunning: true,
+    });
+    setPerformanceSettings.mockResolvedValue({
+      settings: {
+        ...currentSettings,
+        useBackgroundService: true,
+        serviceRunning: true,
+      },
+      saved: false,
+      error: "serviceStopFailed",
+    });
+
+    render(<PerformanceSettingsModalConnected />);
+    fireEvent.click(
+      await screen.findByRole("switch", {
+        name: "performance.settings.backgroundService.label",
+      })
+    );
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "performance.settings.backgroundService.stopFailed"
+    );
+
+    getPerformanceSettings.mockResolvedValue({
+      ...currentSettings,
+      useBackgroundService: true,
+      serviceRunning: false,
+    });
+    fireEvent.focus(window);
+
+    await screen.findByText("performance.settings.backgroundService.stopped");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("clears the unavailable alert once a refresh shows the service available", async () => {
+    setPerformanceSettings.mockResolvedValue({
+      settings: { ...currentSettings, serviceAvailable: false },
+      saved: false,
+      error: "serviceUnavailable",
+    });
+
+    render(<PerformanceSettingsModalConnected />);
+    fireEvent.click(
+      await screen.findByRole("switch", {
+        name: "performance.settings.backgroundService.label",
+      })
+    );
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "performance.settings.backgroundService.unavailable"
+    );
+
+    getPerformanceSettings.mockResolvedValue({
+      ...currentSettings,
+      serviceAvailable: true,
+    });
+    fireEvent.focus(window);
+
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    expect(getPerformanceSettings).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps the stop-failed alert while a refresh does not show it stopped", async () => {
+    getPerformanceSettings.mockResolvedValue({
+      ...currentSettings,
+      useBackgroundService: true,
+      serviceRunning: true,
+    });
+    setPerformanceSettings.mockResolvedValue({
+      settings: {
+        ...currentSettings,
+        useBackgroundService: true,
+        serviceRunning: true,
+      },
+      saved: false,
+      error: "serviceStopFailed",
+    });
+
+    render(<PerformanceSettingsModalConnected />);
+    fireEvent.click(
+      await screen.findByRole("switch", {
+        name: "performance.settings.backgroundService.label",
+      })
+    );
+    await screen.findByRole("alert");
+    // The alert renders before the refresh effect re-attaches its focus
+    // listener; flush effects so the focus below is not dropped under load.
+    await act(async () => {});
+
+    getPerformanceSettings.mockResolvedValue({
+      ...currentSettings,
+      useBackgroundService: true,
+      serviceRunning: false,
+      serviceStatusKnown: false,
+    });
+    fireEvent.focus(window);
+
+    await screen.findByText("performance.settings.backgroundService.unknown");
+    expect(screen.getByRole("alert").textContent).toBe(
+      "performance.settings.backgroundService.stopFailed"
+    );
+  });
+
+  it("keeps the unavailable alert while a refresh still shows it unavailable", async () => {
+    const unavailable = { ...currentSettings, serviceAvailable: false };
+    setPerformanceSettings.mockResolvedValue({
+      settings: unavailable,
+      saved: false,
+      error: "serviceUnavailable",
+    });
+
+    render(<PerformanceSettingsModalConnected />);
+    fireEvent.click(
+      await screen.findByRole("switch", {
+        name: "performance.settings.backgroundService.label",
+      })
+    );
+    await screen.findByRole("alert");
+
+    getPerformanceSettings.mockResolvedValue(unavailable);
+    fireEvent.focus(window);
+
+    await waitFor(() =>
+      expect(getPerformanceSettings).toHaveBeenCalledTimes(2)
+    );
+    await act(async () => {});
+    expect(screen.getByRole("alert").textContent).toBe(
+      "performance.settings.backgroundService.unavailable"
+    );
   });
 
   it("shows a translated message, not the raw IPC error, when a call rejects", async () => {

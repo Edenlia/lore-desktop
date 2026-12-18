@@ -260,6 +260,7 @@ export function createPerformanceSettingsController(
     const stored = loadSettings();
     let sharedStoreAuto = false;
     let serviceRunning = false;
+    let serviceStatusKnown = false;
     let serviceBinaryPath = "";
 
     try {
@@ -289,10 +290,13 @@ export function createPerformanceSettingsController(
           if (event.tag === LoreEventTag.SERVICE_STATUS) {
             serviceRunning = Boolean(event.data.running);
             serviceBinaryPath = event.data.binaryPath || "";
+            serviceStatusKnown = true;
           }
         }
       );
       if (serviceRes.status !== 0) {
+        serviceStatusKnown = false;
+        serviceRunning = false;
         log.warn(
           "serviceStatus returned non-zero status:",
           serviceRes.status,
@@ -300,15 +304,17 @@ export function createPerformanceSettingsController(
         );
       }
     } catch (error) {
+      serviceStatusKnown = false;
+      serviceRunning = false;
       log.warn("Could not read Lore service status:", error);
     }
 
     if (serviceRunning) serviceExecutableMissing = false;
 
+    // The switch shows whether Lore will use the service (the saved
+    // preference), not whether it runs; serviceRunning carries the real state.
     const useBackgroundService =
-      typeof stored.performanceUseBackgroundService === "boolean"
-        ? stored.performanceUseBackgroundService
-        : serviceRunning;
+      stored.performanceUseBackgroundService === true;
 
     return {
       useSharedStore: sharedStoreAuto,
@@ -318,6 +324,7 @@ export function createPerformanceSettingsController(
           : "",
       useBackgroundService,
       serviceRunning,
+      serviceStatusKnown,
       serviceAvailable: serviceRunning || !serviceExecutableMissing,
       serviceBinaryPath,
     };
@@ -427,9 +434,43 @@ export function createPerformanceSettingsController(
         errors.push("serviceUnavailable");
       }
 
-      if (applicable.useBackgroundService !== undefined) {
+      const runLifecycle = async (
+        start: boolean,
+        context: string
+      ): Promise<boolean> => {
+        const res = await runSdkCall(
+          (start
+            ? sdk.serviceStart({}, {})
+            : sdk.serviceStop({}, {})
+          ).asyncIter()
+        );
+        if (res.status === 0) return true;
+        if (start && res.status === LoreErrorCode.SERVICE_UNAVAILABLE) {
+          serviceExecutableMissing = true;
+          failSdk("serviceUnavailable", context, res);
+        } else {
+          failSdk(
+            start ? "serviceStartFailed" : "serviceStopFailed",
+            context,
+            res
+          );
+        }
+        return false;
+      };
+
+      const setServiceUseAutomatically = async (
+        enabled: boolean
+      ): Promise<boolean> => {
+        const res = await runSdkCall(
+          sdk.serviceSetUseAutomatically({}, { enabled }).asyncIter()
+        );
+        if (res.status === 0) return true;
+        failSdk("serviceUpdateFailed", "service auto-use update", res);
+        return false;
+      };
+
+      const enableService = async (): Promise<boolean> => {
         let wasRunning: boolean | undefined;
-        let statusFailed = false;
         try {
           const statusRes = await runSdkCall(
             sdk.serviceStatus({}, {}).asyncIter(),
@@ -440,109 +481,98 @@ export function createPerformanceSettingsController(
             }
           );
           if (statusRes.status !== 0 || wasRunning === undefined) {
-            statusFailed = true;
             failSdk("serviceStatusFailed", "service status", statusRes);
+            return false;
           }
         } catch (error) {
-          statusFailed = true;
           fail("serviceStatusFailed", "service status", describeError(error));
+          return false;
         }
 
-        if (!statusFailed && wasRunning !== undefined) {
-          const enable = applicable.useBackgroundService;
-          const runLifecycle = async (
-            start: boolean,
-            context: string
-          ): Promise<boolean> => {
-            const res = await runSdkCall(
-              (start
-                ? sdk.serviceStart({}, {})
-                : sdk.serviceStop({}, {})
-              ).asyncIter()
-            );
-            if (res.status === 0) return true;
-            if (start && res.status === LoreErrorCode.SERVICE_UNAVAILABLE) {
-              serviceExecutableMissing = true;
-              failSdk("serviceUnavailable", context, res);
-            } else {
-              failSdk(
-                start ? "serviceStartFailed" : "serviceStopFailed",
-                context,
-                res
-              );
-            }
+        try {
+          if (!wasRunning && !(await runLifecycle(true, "service start"))) {
             return false;
-          };
+          }
+        } catch (error) {
+          fail("serviceStartFailed", "service start", describeError(error));
+          return false;
+        }
 
-          let priorSaved: boolean | undefined;
-          let savedToDb = false;
+        try {
+          if (await setServiceUseAutomatically(true)) return true;
+        } catch (error) {
+          fail(
+            "serviceUpdateFailed",
+            "service auto-use update",
+            describeError(error)
+          );
+        }
+
+        if (!wasRunning) {
           try {
-            priorSaved = loadSettings().performanceUseBackgroundService;
-            saveSettings({ performanceUseBackgroundService: enable });
-            savedToDb = true;
+            await runLifecycle(false, "service state restore");
           } catch (error) {
             fail(
-              "saveFailed",
-              "background service setting",
+              "serviceStopFailed",
+              "service state restore",
               describeError(error)
             );
           }
+        }
+        return false;
+      };
 
-          if (savedToDb) {
-            let applied = false;
+      // Needs no status read, since serviceStop succeeds when nothing runs: a
+      // failed or stale read must not skip the stop. Auto-use goes off first so
+      // Lore stops using the service even if the stop itself fails.
+      const disableService = async (): Promise<boolean> => {
+        try {
+          if (!(await setServiceUseAutomatically(false))) return false;
+        } catch (error) {
+          fail(
+            "serviceUpdateFailed",
+            "service auto-use update",
+            describeError(error)
+          );
+          return false;
+        }
+        try {
+          await runLifecycle(false, "service stop");
+        } catch (error) {
+          fail("serviceStopFailed", "service stop", describeError(error));
+        }
+        return true;
+      };
+
+      if (applicable.useBackgroundService !== undefined) {
+        const enable = applicable.useBackgroundService;
+        let priorSaved: boolean | undefined;
+        let savedToDb = false;
+        try {
+          priorSaved = loadSettings().performanceUseBackgroundService;
+          saveSettings({ performanceUseBackgroundService: enable });
+          savedToDb = true;
+        } catch (error) {
+          fail(
+            "saveFailed",
+            "background service setting",
+            describeError(error)
+          );
+        }
+
+        if (savedToDb) {
+          const applied = enable
+            ? await enableService()
+            : await disableService();
+          if (!applied) {
             try {
-              const lifecycleChanged = wasRunning !== enable;
-              const lifecycleOk =
-                !lifecycleChanged ||
-                (await runLifecycle(
-                  enable,
-                  enable ? "service start" : "service stop"
-                ));
-              if (lifecycleOk) {
-                const toggleRes = await runSdkCall(
-                  sdk
-                    .serviceSetUseAutomatically({}, { enabled: enable })
-                    .asyncIter()
-                );
-                if (toggleRes.status !== 0) {
-                  failSdk(
-                    "serviceUpdateFailed",
-                    "service auto-use update",
-                    toggleRes
-                  );
-                  if (lifecycleChanged) {
-                    try {
-                      await runLifecycle(wasRunning, "service state restore");
-                    } catch (revertError) {
-                      fail(
-                        wasRunning ? "serviceStartFailed" : "serviceStopFailed",
-                        "service state restore",
-                        describeError(revertError)
-                      );
-                    }
-                  }
-                } else {
-                  applied = true;
-                }
-              }
-            } catch (error) {
+              saveSettings({ performanceUseBackgroundService: priorSaved });
+            } catch (revertDbError) {
               fail(
-                enable ? "serviceStartFailed" : "serviceStopFailed",
-                "service update",
-                describeError(error)
+                "saveFailed",
+                "background service setting restore",
+                describeError(revertDbError)
               );
-            }
-
-            if (!applied) {
-              try {
-                saveSettings({ performanceUseBackgroundService: priorSaved });
-              } catch (revertDbError) {
-                fail(
-                  "saveFailed",
-                  "background service setting restore",
-                  describeError(revertDbError)
-                );
-              }
             }
           }
         }

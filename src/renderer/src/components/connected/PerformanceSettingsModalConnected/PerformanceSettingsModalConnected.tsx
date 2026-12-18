@@ -39,6 +39,28 @@ const ERROR_MESSAGE_KEYS: Record<PerformanceSettingsError, string> = {
   serviceUpdateFailed: "performance.settings.backgroundService.updateFailed",
 };
 
+// The service can be started or stopped outside the app while the dialog is
+// open, so its status is re-read rather than trusted from the first load.
+const STATUS_REFRESH_INTERVAL_MS = 5_000;
+
+// A re-read only refreshes the service fields: a failed shared-store read in
+// main reports useSharedStore false, which must not uncheck the Shared Store
+// switch or disable its folder controls until the next full load.
+function mergeServiceFields(
+  current: PerformanceSettings | null,
+  loaded: PerformanceSettings
+): PerformanceSettings {
+  if (!current) return loaded;
+  return {
+    ...current,
+    useBackgroundService: loaded.useBackgroundService,
+    serviceRunning: loaded.serviceRunning,
+    serviceStatusKnown: loaded.serviceStatusKnown,
+    serviceAvailable: loaded.serviceAvailable,
+    serviceBinaryPath: loaded.serviceBinaryPath,
+  };
+}
+
 const contentStyle: CssProps = {
   display: "flex",
   flexDirection: "column",
@@ -91,6 +113,9 @@ export const PerformanceSettingsModalConnected = () => {
   useEffect(() => {
     if (!open) return;
     let active = true;
+    // The modal stays mounted while closed; drop the last snapshot so a failed
+    // load is not followed by a re-read that keeps its stale Shared Store fields.
+    setSettings(null);
     setLoading(true);
     setErrorKey(null);
     window.api
@@ -108,6 +133,52 @@ export const PerformanceSettingsModalConnected = () => {
       active = false;
     };
   }, [open]);
+
+  useEffect(() => {
+    // Paused while an update runs, which returns fresh state itself; a read
+    // started before it is dropped so it cannot overwrite that state.
+    if (!open || loading || saving) return;
+    let active = true;
+    let inFlight = false;
+    const refresh = () => {
+      if (inFlight) return;
+      inFlight = true;
+      window.api
+        .getPerformanceSettings()
+        .then((loaded) => {
+          if (!active) return;
+          setSettings((current) => mergeServiceFields(current, loaded));
+          setErrorKey((key) => {
+            if (key === "performance.settings.loadFailed") return null;
+            if (
+              key === ERROR_MESSAGE_KEYS.serviceStopFailed &&
+              loaded.serviceStatusKnown &&
+              !loaded.serviceRunning
+            ) {
+              return null;
+            }
+            if (
+              key === ERROR_MESSAGE_KEYS.serviceUnavailable &&
+              loaded.serviceAvailable
+            ) {
+              return null;
+            }
+            return key;
+          });
+        })
+        .catch(() => {})
+        .finally(() => {
+          inFlight = false;
+        });
+    };
+    const intervalId = window.setInterval(refresh, STATUS_REFRESH_INTERVAL_MS);
+    window.addEventListener("focus", refresh);
+    return () => {
+      active = false;
+      window.clearInterval(intervalId);
+      window.removeEventListener("focus", refresh);
+    };
+  }, [open, loading, saving]);
 
   const handleClose = useCallback(() => {
     dispatch(closePerformanceSettings());
@@ -216,9 +287,11 @@ export const PerformanceSettingsModalConnected = () => {
                     {t("performance.settings.backgroundService.description")}
                   </Text>
                   <Text variant="uiSM" color="secondary">
-                    {settings.serviceRunning
-                      ? t("performance.settings.backgroundService.running")
-                      : t("performance.settings.backgroundService.stopped")}
+                    {!settings.serviceStatusKnown
+                      ? t("performance.settings.backgroundService.unknown")
+                      : settings.serviceRunning
+                        ? t("performance.settings.backgroundService.running")
+                        : t("performance.settings.backgroundService.stopped")}
                   </Text>
                   {serviceUnavailable &&
                   errorKey !== ERROR_MESSAGE_KEYS.serviceUnavailable ? (

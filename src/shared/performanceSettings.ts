@@ -6,6 +6,8 @@ export interface PerformanceSettings {
   sharedStorePath: string;
   useBackgroundService: boolean;
   serviceRunning: boolean;
+  // False when the last status read failed, so serviceRunning is a guess.
+  serviceStatusKnown: boolean;
   // False once a start attempt found no service executable to launch.
   serviceAvailable: boolean;
   serviceBinaryPath: string;

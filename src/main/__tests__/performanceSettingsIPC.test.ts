@@ -120,6 +120,7 @@ describe("performanceSettingsIPC", () => {
         complete(0),
       ])
     );
+    stored.performanceUseBackgroundService = true;
 
     const state = await makeController().readState();
 
@@ -128,9 +129,148 @@ describe("performanceSettingsIPC", () => {
       sharedStorePath: "",
       useBackgroundService: true,
       serviceRunning: true,
+      serviceStatusKnown: true,
       serviceAvailable: true,
       serviceBinaryPath: "/usr/local/bin/lore",
     });
+  });
+
+  const statusRunning = (running: number) => () =>
+    iter([
+      {
+        tag: LoreEventTag.SERVICE_STATUS,
+        data: { running, binaryPath: "" },
+      } as unknown as LoreEvent,
+      complete(0),
+    ]);
+
+  it("keeps the switch on with status stopped when a saved-on service was stopped outside the app", async () => {
+    stored.performanceUseBackgroundService = true;
+    sdk.serviceStatus = vi.fn(statusRunning(0));
+
+    const state = await makeController().readState();
+
+    expect(state.useBackgroundService).toBe(true);
+    expect(state.serviceRunning).toBe(false);
+    expect(state.serviceStatusKnown).toBe(true);
+  });
+
+  it("turns auto-use off and stops, never starts, on one click after an outside stop", async () => {
+    stored.performanceUseBackgroundService = true;
+    sdk.serviceStatus = vi.fn(statusRunning(0));
+    const controller = makeController();
+    expect((await controller.readState()).useBackgroundService).toBe(true);
+
+    const result = await controller.applyUpdate({
+      useBackgroundService: false,
+    });
+
+    expect(result.saved).toBe(true);
+    expect(result.settings.useBackgroundService).toBe(false);
+    expect(sdk.serviceSetUseAutomatically).toHaveBeenCalledTimes(1);
+    expect(sdk.serviceSetUseAutomatically).toHaveBeenCalledWith(
+      {},
+      { enabled: false }
+    );
+    expect(sdk.serviceStop).toHaveBeenCalledTimes(1);
+    expect(sdk.serviceStart).not.toHaveBeenCalled();
+    expect(stored.performanceUseBackgroundService).toBe(false);
+  });
+
+  it("keeps the switch off for a running service the user turned off", async () => {
+    stored.performanceUseBackgroundService = false;
+    sdk.serviceStatus = vi.fn(statusRunning(1));
+
+    expect((await makeController().readState()).useBackgroundService).toBe(
+      false
+    );
+  });
+
+  it("reports the status as unknown, not stopped, when it cannot be read", async () => {
+    stored.performanceUseBackgroundService = true;
+    sdk.serviceStatus = vi.fn(() =>
+      iter([errorLog("version mismatch"), complete(1)])
+    );
+
+    const state = await makeController().readState();
+
+    expect(state.serviceStatusKnown).toBe(false);
+    expect(state.useBackgroundService).toBe(true);
+  });
+
+  it("stops the service and turns auto-use off even when the status read fails", async () => {
+    stored.performanceUseBackgroundService = true;
+    sdk.serviceStatus = vi.fn(() =>
+      iter([errorLog("service unreachable"), complete(1)])
+    );
+
+    const result = await makeController().applyUpdate({
+      useBackgroundService: false,
+    });
+
+    expect(result.saved).toBe(true);
+    expect(sdk.serviceSetUseAutomatically).toHaveBeenCalledWith(
+      {},
+      { enabled: false }
+    );
+    expect(sdk.serviceStop).toHaveBeenCalledTimes(1);
+    expect(stored.performanceUseBackgroundService).toBe(false);
+  });
+
+  it("stops without relying on a status read that reports the service stopped", async () => {
+    stored.performanceUseBackgroundService = true;
+    sdk.serviceStatus = vi.fn(statusRunning(0));
+
+    const result = await makeController().applyUpdate({
+      useBackgroundService: false,
+    });
+
+    expect(result.saved).toBe(true);
+    expect(sdk.serviceStop).toHaveBeenCalledTimes(1);
+    expect(sdk.serviceSetUseAutomatically).toHaveBeenCalledWith(
+      {},
+      { enabled: false }
+    );
+  });
+
+  it("keeps auto-use off and reports the error when the stop fails", async () => {
+    stored.performanceUseBackgroundService = true;
+    sdk.serviceStatus = vi.fn(statusRunning(1));
+    sdk.serviceStop = vi.fn(() =>
+      iter([errorLog("mounts busy"), complete(51)])
+    );
+
+    const result = await makeController().applyUpdate({
+      useBackgroundService: false,
+    });
+
+    expect(result.saved).toBe(false);
+    expect(result.error).toBe("serviceStopFailed");
+    expect(sdk.serviceSetUseAutomatically).toHaveBeenCalledWith(
+      {},
+      { enabled: false }
+    );
+    expect(stored.performanceUseBackgroundService).toBe(false);
+    expect(result.settings.useBackgroundService).toBe(false);
+    expect(result.settings.serviceRunning).toBe(true);
+  });
+
+  it("leaves the service and the saved setting alone when auto-use cannot be turned off", async () => {
+    stored.performanceUseBackgroundService = true;
+    sdk.serviceStatus = vi.fn(statusRunning(1));
+    sdk.serviceSetUseAutomatically = vi.fn(() =>
+      iter([errorLog("config write failed"), complete(1)])
+    );
+
+    const result = await makeController().applyUpdate({
+      useBackgroundService: false,
+    });
+
+    expect(result.saved).toBe(false);
+    expect(result.error).toBe("serviceUpdateFailed");
+    expect(sdk.serviceStop).not.toHaveBeenCalled();
+    expect(stored.performanceUseBackgroundService).toBe(true);
+    expect(result.settings.useBackgroundService).toBe(true);
   });
 
   it("enables shared store via SDK and reads the updated value from SDK", async () => {
@@ -307,6 +447,43 @@ describe("performanceSettingsIPC", () => {
     expect(sdk.serviceStart).toHaveBeenCalledTimes(1);
     expect(sdk.serviceStop).toHaveBeenCalledTimes(1);
     expect(stored.performanceUseBackgroundService).toBeUndefined();
+  });
+
+  it("stops the service it started when turning auto-use on throws", async () => {
+    sdk.serviceSetUseAutomatically = vi.fn(() => ({
+      asyncIter: async function* () {
+        yield* [];
+        throw new Error("stream closed");
+      },
+    }));
+
+    const result = await makeController().applyUpdate({
+      useBackgroundService: true,
+    });
+
+    expect(result.saved).toBe(false);
+    expect(result.error).toBe("serviceUpdateFailed");
+    expect(sdk.serviceStart).toHaveBeenCalledTimes(1);
+    expect(sdk.serviceStop).toHaveBeenCalledTimes(1);
+    expect(stored.performanceUseBackgroundService).toBeUndefined();
+  });
+
+  it("treats a status read that throws after its event as unknown", async () => {
+    stored.performanceUseBackgroundService = true;
+    sdk.serviceStatus = vi.fn(() => ({
+      asyncIter: async function* () {
+        yield {
+          tag: LoreEventTag.SERVICE_STATUS,
+          data: { running: 1, binaryPath: "" },
+        } as unknown as LoreEvent;
+        throw new Error("stream closed");
+      },
+    }));
+
+    const state = await makeController().readState();
+
+    expect(state.serviceStatusKnown).toBe(false);
+    expect(state.serviceRunning).toBe(false);
   });
 
   it("aborts background service update without changing lifecycle when status check fails", async () => {

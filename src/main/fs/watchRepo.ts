@@ -1,17 +1,42 @@
 // SPDX-FileCopyrightText: 2026 Epic Games, Inc.
 // SPDX-License-Identifier: MIT
 
-import { readdirSync, watch, promises as fsp } from "fs";
-import { dirname, join, relative, resolve, sep as PATH_SEP } from "path";
+import { lstatSync, readdirSync, watch, promises as fsp } from "fs";
+import { dirname, join, relative, resolve, sep as PATH_SEP, win32 } from "path";
 
 import { MAX_PENDING_PATHS, REPOSITORY_WATCH_DEBOUNCE_MS } from "@shared/fs";
 import log from "electron-log";
 import { debounce } from "radash";
 
 import type { FsChangeSet, RepositoryMetaChange } from "@shared/fs";
-import type { FSWatcher } from "fs";
+import type { BigIntStats, FSWatcher } from "fs";
 
 type EntryInfo = { mtimeMs: number; size: number; isDir: boolean };
+
+type FolderIdentity = { dev: bigint; ino: bigint };
+
+// Some file systems report no file ID (ino 0); their folders have no identity.
+function folderIdentity(st: BigIntStats): FolderIdentity | undefined {
+  return st.ino ? { dev: st.dev, ino: st.ino } : undefined;
+}
+
+// Undefined when either identity is unknown.
+function isSameFolder(
+  a: FolderIdentity | undefined,
+  b: FolderIdentity | undefined
+): boolean | undefined {
+  if (a === undefined || b === undefined) return undefined;
+  return a.dev === b.dev && a.ino === b.ino;
+}
+
+function readFolderIdentity(folder: string): FolderIdentity | undefined {
+  try {
+    const st = lstatSync(folder, { bigint: true });
+    return st.isDirectory() ? folderIdentity(st) : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 const MUTABLE_STATE_FOLDER = "mutable";
 
@@ -96,6 +121,22 @@ export function squashByAncestry(paths: string[]): string[] {
   }
 
   return keep;
+}
+
+const LONG_PATH_PREFIX = "\\\\?\\";
+const LONG_UNC_PREFIX = "\\\\?\\UNC\\";
+
+// Windows reports some names as absolute `\\?\` paths, e.g. a recursive
+// watcher's own folder once it is gone; joined onto the folder they name
+// nothing. Plain string handling so tests on POSIX behave as on Windows.
+function absoluteWatcherName(name: string): string | undefined {
+  if (name.slice(0, LONG_UNC_PREFIX.length).toUpperCase() === LONG_UNC_PREFIX) {
+    return "\\\\" + name.slice(LONG_UNC_PREFIX.length);
+  }
+  if (name.startsWith(LONG_PATH_PREFIX)) {
+    return name.slice(LONG_PATH_PREFIX.length);
+  }
+  return win32.isAbsolute(name) ? name : undefined;
 }
 
 const META_CHANGE_LOG_LIMIT = 10;
@@ -199,6 +240,12 @@ export function watchRepo(
     const foldedDir = foldCase(dir);
     return folded === foldedDir || folded.startsWith(foldedDir + PATH_SEP);
   };
+  // Remainder of `p` below `dir`: "" for `dir` itself, undefined outside it.
+  const pathBelow = (p: string, dir: string) => {
+    if (foldCase(p.slice(0, dir.length)) !== foldCase(dir)) return undefined;
+    if (p.length === dir.length) return "";
+    return p[dir.length] === PATH_SEP ? p.slice(dir.length + 1) : undefined;
+  };
 
   const isStaticExcluded = (p: string) =>
     staticExcluded.some((dir) => hasPathPrefix(p, dir));
@@ -222,6 +269,24 @@ export function watchRepo(
     }
   };
 
+  // Nothing below these folders was necessarily seen come back, so a later
+  // delete there must be reported, not taken for a repeat.
+  const pruneVanishedBelow = (dirs: Iterable<string>) => {
+    const roots = new Set(dirs);
+    if (roots.size === 0 || vanished.size === 0) return;
+    for (const p of Array.from(vanished)) {
+      for (let cur = dirname(p); cur.length >= repoAbs.length; ) {
+        if (roots.has(cur)) {
+          vanished.delete(p);
+          break;
+        }
+        const parent = dirname(cur);
+        if (parent === cur) break;
+        cur = parent;
+      }
+    }
+  };
+
   const flushOverflow = (folder: string) => {
     const unknownContents = overflowUnknown;
     overflowFolder = null;
@@ -231,6 +296,7 @@ export function watchRepo(
     index.delete(folder);
     pruneIndexUnder([folder]);
     vanished.delete(folder);
+    pruneVanishedBelow([folder]);
     log.debug(`Watcher burst overflowed; rescan requested for ${folder}`);
     onOverflow(folder, unknownContents);
   };
@@ -249,6 +315,9 @@ export function watchRepo(
     const entries = Array.from(pending);
     pending.clear();
     const deletedDirs: string[] = [];
+    const appearedDirs: string[] = [];
+    // Added after the loop, so the prune below keeps this flush's deletions.
+    const vanishedNow: string[] = [];
 
     for (const [p, renamed] of entries) {
       if (isStaticExcluded(p) || isDynamicExcluded(p)) continue;
@@ -283,6 +352,7 @@ export function watchRepo(
           index.set(p, info);
           const returned = vanished.delete(p);
           if (isDir) {
+            appearedDirs.push(p);
             if (
               returned ||
               (renamed &&
@@ -306,12 +376,15 @@ export function watchRepo(
           ) {
             index.set(p, info);
             if (!isDir) modified.push(p);
-            else if (!prev.isDir) added.push(p);
+            else if (!prev.isDir) {
+              added.push(p);
+              appearedDirs.push(p);
+            }
           }
         }
       } catch {
         // stat failed: path vanished
-        vanished.add(p);
+        vanishedNow.push(p);
         if (prev) {
           index.delete(p);
           deleted.push(p);
@@ -319,13 +392,17 @@ export function watchRepo(
           // Children leave the index too, in one pass after the loop, and are
           // intentionally not pushed to `deleted`.
           if (prev.isDir) deletedDirs.push(p);
-        } else {
+        } else if (!vanished.has(p)) {
+          // Already reported gone and not seen since, e.g. a dead watcher
+          // repeating an event for its removed folder.
           deleted.push(p);
         }
       }
     }
 
     pruneIndexUnder(deletedDirs);
+    pruneVanishedBelow(appearedDirs);
+    for (const p of vanishedNow) vanished.add(p);
     if (index.size > MAX_INDEX_ENTRIES) index.clear();
     if (vanished.size > MAX_INDEX_ENTRIES) vanished.clear();
 
@@ -465,8 +542,31 @@ export function watchRepo(
     }, WATCH_RESTART_DELAY_MS);
   };
 
-  // Recursive watchers by top-level folder name (Windows split mode only).
-  const topLevelWatchers: Record<string, FSWatcher> = Object.create(null);
+  // Recursive watchers by folded top-level folder name (Windows split mode
+  // only), so a case-only rename cannot leave two; each keeps the spelling it
+  // was attached under and the identity of its folder.
+  const topLevelWatchers: Record<
+    string,
+    {
+      name: string;
+      watcher: FSWatcher;
+      identity: FolderIdentity | undefined;
+    }
+  > = Object.create(null);
+  // The one in-flight check per folded top-level name; requests made while it
+  // runs are merged into it.
+  const topLevelChecks: Record<
+    string,
+    {
+      name: string;
+      // The latest spelling a root event reported; only it renames a watcher.
+      diskName: string | undefined;
+      replaceWithoutIdentity: boolean;
+      rescan: boolean;
+      // Set when the slot changed or another check was requested meanwhile.
+      stale: boolean;
+    }
+  > = Object.create(null);
   // Shallow mutable-folder watchers by metadata folder (Windows split mode only).
   const mutableWatchers: Record<string, FSWatcher> = Object.create(null);
   const mutableRetryTimers: Record<
@@ -486,11 +586,13 @@ export function watchRepo(
     onNamed: (name: string, event: string) => void = (name, event) =>
       onWatchEvent(event, relative(repoAbs, join(folder, name)), folder),
     // Set for a folder whose failure must not take the other watchers down.
-    onError?: (err: unknown) => void
+    onError?: (err: unknown) => void,
+    // A replaced or detached watcher may still fire; only the current one acts.
+    isCurrent: () => boolean = () => true
   ): FSWatcher => {
     const startedIn = generation;
     const next = watch(folder, { recursive }, (event, name) => {
-      if (closed) return;
+      if (closed || !isCurrent()) return;
       const fileName = name ? name.toString() : null;
       if (fileName) {
         failedRestarts = 0;
@@ -505,7 +607,7 @@ export function watchRepo(
     // Node stops a watcher after an error, so rescan and watch again.
     next.on("error", (err) => {
       if (onError) {
-        if (closed || startedIn !== generation) return;
+        if (closed || startedIn !== generation || !isCurrent()) return;
         onError(err);
         return;
       }
@@ -581,93 +683,252 @@ export function watchRepo(
     scheduleMutableAttach(dir, 1);
   };
 
+  const markTopLevelChanged = (key: string) => {
+    const check = topLevelChecks[key];
+    if (check) check.stale = true;
+  };
+
   const attachTopLevel = (name: string) => {
+    const key = foldCase(name);
     const folder = join(repoAbs, name);
     if (
-      topLevelWatchers[name] ||
+      topLevelWatchers[key] ||
       isMetadataFolderName(name) ||
       isDynamicExcluded(folder)
     ) {
       return;
     }
+    // Read before watching: a folder replaced in between then reads as changed
+    // and costs a re-attach, where the reverse order would record the new
+    // folder for a watcher of the old one.
+    const identity = readFolderIdentity(folder);
+    let watcher: FSWatcher | undefined;
     try {
-      topLevelWatchers[name] = watchFolder(folder, true, undefined, () =>
-        onTopLevelError(name, folder)
+      watcher = watchFolder(
+        folder,
+        true,
+        (fileName, event) => onTopLevelNamed(name, folder, fileName, event),
+        () => onTopLevelError(name),
+        () =>
+          watcher !== undefined && topLevelWatchers[key]?.watcher === watcher
       );
+      topLevelWatchers[key] = { name, watcher, identity };
+      markTopLevelChanged(key);
     } catch (err) {
       // Gone again before we could watch it; the root watcher reports that.
       log.debug(`Skipped watching ${name}:`, err);
     }
   };
 
-  const detachTopLevel = (name: string) => {
-    topLevelWatchers[name]?.close();
-    delete topLevelWatchers[name];
+  const detachTopLevel = (key: string) => {
+    const entry = topLevelWatchers[key];
+    if (!entry) return;
+    entry.watcher.close();
+    delete topLevelWatchers[key];
+    markTopLevelChanged(key);
   };
 
   // Deleting or renaming a top-level folder errors its own watcher on Windows;
   // only that folder is re-watched, and rescanned if it still exists.
-  const onTopLevelError = (name: string, folder: string) => {
-    detachTopLevel(name);
+  const onTopLevelError = (name: string) => {
+    detachTopLevel(foldCase(name));
     if (failedRestarts >= MAX_WATCH_RESTARTS) return;
     failedRestarts += 1;
     const startedIn = generation;
     setTimeout(() => {
       if (closed || startedIn !== generation) return;
-      void fsp.lstat(folder).then(
-        (st) => {
-          if (closed || startedIn !== generation || !st.isDirectory()) return;
-          attachTopLevel(name);
-          rescanFolder(folder, false);
-        },
-        () => undefined
-      );
+      requestTopLevelCheck(name, { rescan: true });
     }, WATCH_RESTART_DELAY_MS);
   };
 
-  // A nameless root overflow may have dropped top-level folder creations.
+  // A nameless root overflow may have dropped top-level folder creations and
+  // removals.
   const reconcileTopLevel = () => {
-    for (const name of Object.keys(topLevelWatchers)) {
-      if (isDynamicExcluded(join(repoAbs, name))) detachTopLevel(name);
+    for (const [key, { name }] of Object.entries(topLevelWatchers)) {
+      if (isDynamicExcluded(join(repoAbs, name))) detachTopLevel(key);
     }
+    let entries;
     try {
-      for (const entry of readdirSync(repoAbs, { withFileTypes: true })) {
-        if (!entry.isDirectory()) continue;
-        const metadataDir = metadataFolderNamed(entry.name);
-        if (metadataDir === undefined) attachTopLevel(entry.name);
-        else if (
-          !mutableWatchers[metadataDir] &&
-          !mutableRetryTimers[metadataDir]
-        ) {
-          rewatchMutable(metadataDir);
-        }
-      }
+      entries = readdirSync(repoAbs, { withFileTypes: true });
     } catch (err) {
       log.debug("Top-level reconcile failed:", err);
+      return;
     }
+    const listedDirs = new Set<string>();
+    // On disk now, but maybe back without an event while one was dropped.
+    const unseenReturns: string[] = [];
+    for (const entry of entries) {
+      const full = join(repoAbs, entry.name);
+      if (vanished.has(full)) unseenReturns.push(full);
+      if (!entry.isDirectory()) continue;
+      const key = foldCase(entry.name);
+      // A case-sensitive folder can list two spellings of one key; the first
+      // keeps it rather than the two replacing each other on every reconcile.
+      if (listedDirs.has(key)) continue;
+      listedDirs.add(key);
+      const metadataDir = metadataFolderNamed(entry.name);
+      if (metadataDir === undefined) {
+        const existing = topLevelWatchers[key];
+        // Renamed in case only, or moved away and replaced under the same name
+        // while both events were dropped; the old watcher may follow the moved
+        // folder.
+        const replaced =
+          existing !== undefined &&
+          (existing.name !== entry.name ||
+            isSameFolder(existing.identity, readFolderIdentity(full)) ===
+              false);
+        if (replaced) detachTopLevel(key);
+        if (!existing || replaced) {
+          attachTopLevel(entry.name);
+          unseenReturns.push(full);
+        }
+      } else if (
+        !mutableWatchers[metadataDir] &&
+        !mutableRetryTimers[metadataDir]
+      ) {
+        rewatchMutable(metadataDir);
+      }
+    }
+    for (const p of unseenReturns) vanished.delete(p);
+    pruneVanishedBelow(unseenReturns);
+    // Its removal event was lost; the dead watcher would keep firing.
+    for (const key of Object.keys(topLevelWatchers)) {
+      if (!listedDirs.has(key)) detachTopLevel(key);
+    }
+  };
+
+  // Latest wins: a check result is applied only if nothing changed the slot or
+  // asked for another check while it ran; otherwise the folder is read again.
+  const requestTopLevelCheck = (
+    name: string,
+    request: {
+      replaceWithoutIdentity?: boolean;
+      rescan?: boolean;
+      onDisk?: boolean;
+    }
+  ) => {
+    const key = foldCase(name);
+    const replaceWithoutIdentity = request.replaceWithoutIdentity ?? false;
+    const rescan = request.rescan ?? false;
+    const diskName = request.onDisk ? name : undefined;
+    const running = topLevelChecks[key];
+    if (running) {
+      running.name = name;
+      if (diskName !== undefined) running.diskName = diskName;
+      running.replaceWithoutIdentity ||= replaceWithoutIdentity;
+      running.rescan ||= rescan;
+      running.stale = true;
+      return;
+    }
+    topLevelChecks[key] = {
+      name,
+      diskName,
+      replaceWithoutIdentity,
+      rescan,
+      stale: false,
+    };
+    runTopLevelCheck(key);
+  };
+
+  const runTopLevelCheck = (key: string) => {
+    const check = topLevelChecks[key];
+    check.stale = false;
+    const startedIn = generation;
+    const settle = (st: BigIntStats | undefined) => {
+      if (topLevelChecks[key] !== check) return;
+      if (closed || startedIn !== generation) {
+        delete topLevelChecks[key];
+        return;
+      }
+      if (check.stale) {
+        runTopLevelCheck(key);
+        return;
+      }
+      delete topLevelChecks[key];
+      applyTopLevelCheck(key, check, st);
+    };
+    void fsp
+      .lstat(join(repoAbs, check.diskName ?? check.name), { bigint: true })
+      .then(settle, () => settle(undefined));
+  };
+
+  const applyTopLevelCheck = (
+    key: string,
+    check: (typeof topLevelChecks)[string],
+    st: BigIntStats | undefined
+  ) => {
+    if (!st?.isDirectory()) {
+      detachTopLevel(key);
+      return;
+    }
+    const existing = topLevelWatchers[key];
+    const name = check.diskName ?? existing?.name ?? check.name;
+    if (existing) {
+      // A recreated folder's old watcher may still watch the removed one.
+      const keep =
+        existing.name === name &&
+        (isSameFolder(existing.identity, folderIdentity(st)) ??
+          !check.replaceWithoutIdentity);
+      if (!keep) detachTopLevel(key);
+    }
+    attachTopLevel(name);
+    if (check.rescan) rescanFolder(join(repoAbs, name), false);
+  };
+
+  const checkMetadataFolder = (name: string, metadataDir: string) => {
+    const startedIn = generation;
+    const isCurrent = () => !closed && startedIn === generation;
+    void fsp.lstat(join(repoAbs, name), { bigint: true }).then(
+      (st) => {
+        if (!isCurrent()) return;
+        if (st.isDirectory()) rewatchMutable(metadataDir);
+        else detachMutable(metadataDir);
+      },
+      () => {
+        if (isCurrent()) detachMutable(metadataDir);
+      }
+    );
+  };
+
+  const onTopLevelNamed = (
+    topName: string,
+    folder: string,
+    name: string,
+    event: string
+  ) => {
+    const absolute = absoluteWatcherName(name);
+    if (absolute === undefined) {
+      onWatchEvent(event, relative(repoAbs, join(folder, name)), folder);
+      return;
+    }
+    const below = pathBelow(resolve(absolute), folder);
+    if (below === undefined) {
+      log.debug(`Dropped watcher event outside ${folder}: ${name}`);
+      return;
+    }
+    // Reporting its own folder by absolute path means the watcher may watch a
+    // removed folder: replace it if another folder is back, else drop it.
+    if (below === "") {
+      requestTopLevelCheck(topName, { replaceWithoutIdentity: true });
+    }
+    onWatchEvent(event, relative(repoAbs, join(folder, below)), folder);
   };
 
   const onRootEntry = (name: string, event: string) => {
     const first = name.split(/[\\/]/, 1)[0];
-    const metadataDir = first === name ? metadataFolderNamed(name) : undefined;
+    const metadataDir = metadataFolderNamed(name);
     if (first === name && (metadataDir === undefined || event === "rename")) {
       // A new or removed top-level entry: attach or drop its watcher. A
       // metadata folder that appears may replace one whose watcher is stale.
-      // The check races close() and restarts, so it only acts on its own set.
-      const startedIn = generation;
-      const isCurrent = () => !closed && startedIn === generation;
-      void fsp.lstat(join(repoAbs, name)).then(
-        (st) => {
-          if (!isCurrent() || !st.isDirectory()) return;
-          if (metadataDir === undefined) attachTopLevel(name);
-          else rewatchMutable(metadataDir);
-        },
-        () => {
-          if (!isCurrent()) return;
-          if (metadataDir === undefined) detachTopLevel(name);
-          else detachMutable(metadataDir);
-        }
-      );
+      // A `change` fires for ordinary activity, so without a folder identity
+      // only `rename` replaces.
+      if (metadataDir !== undefined) checkMetadataFolder(name, metadataDir);
+      else {
+        requestTopLevelCheck(name, {
+          replaceWithoutIdentity: event === "rename",
+          onDisk: true,
+        });
+      }
     }
     onWatchEvent(event, name, repoAbs);
   };
@@ -675,7 +936,8 @@ export function watchRepo(
   const closeWatchers = () => {
     for (const w of splitWatchers) w.close();
     splitWatchers = [];
-    for (const name of Object.keys(topLevelWatchers)) detachTopLevel(name);
+    for (const key of Object.keys(topLevelWatchers)) detachTopLevel(key);
+    for (const key of Object.keys(topLevelChecks)) delete topLevelChecks[key];
     for (const dir of staticExcluded) detachMutable(dir);
   };
 
@@ -711,7 +973,12 @@ export function watchRepo(
 
   const setExcludedPaths = (paths: string[]) => {
     // Replaces the dynamic set only; static excludes are untouched.
+    const previous = dynamicExcluded;
     dynamicExcluded = new Set(paths.map((p) => resolve(repoAbs, p)));
+    // Events there were dropped while excluded.
+    const released = [...previous].filter((p) => !dynamicExcluded.has(p));
+    for (const p of released) vanished.delete(p);
+    pruneVanishedBelow(released);
     log.debug(
       `Watcher dynamic exclude set updated: ${dynamicExcluded.size} entries`
     );

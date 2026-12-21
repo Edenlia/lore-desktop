@@ -1,8 +1,10 @@
 // SPDX-FileCopyrightText: 2026 Epic Games, Inc.
+// SPDX-FileCopyrightText: 2026 Edenlia
 // SPDX-License-Identifier: MIT
 
 import { ProgressIndicator, Text } from "@epicgames/eds-react";
 import { RevisionHistoryItem } from "@renderer/components/RevisionHistoryItem";
+import { RevisionDetails } from "@renderer/components/RevisionHistoryItem/RevisionDetails";
 import {
   REVISION_COLUMNS_NARROW,
   REVISION_COLUMNS_WIDE,
@@ -518,6 +520,9 @@ export const RevisionsHistoryConnected = ({
                       isFirst={isFirst}
                       isLast={isLast}
                       isSelected={isSelected}
+                      details={
+                        isSelected && <RevisionDetails revision={item} />
+                      }
                       isCurrent={isCurrent}
                       isNewerThanCurrent={isNewerThanCurrent}
                       isConflicting={

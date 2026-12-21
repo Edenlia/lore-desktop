@@ -70,7 +70,7 @@ For how Lore records commits and revisions, see the [Lore glossary](https://epic
 
 8. **Check the new revision.**
 
-   Your revision is at the top of the list, with your summary as its title. In a local repository, the **User** column shows "You". Select the row to expand it and read the description. A revision with no description doesn't expand.
+   Your revision is at the top of the list, with your summary as its title. In a local repository, the **User** column shows "You". Select the row to see the files you changed and read the description, if you added one. Select a file to see its changes compared with the previous revision.
 
 ## Result
 

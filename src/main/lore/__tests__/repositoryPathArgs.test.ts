@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Epic Games, Inc.
+// SPDX-FileCopyrightText: 2026 Edenlia
 // SPDX-License-Identifier: MIT
 
 // The renderer (and, through it, any plugin) names the files to lock, so every
@@ -231,6 +232,18 @@ describe("resolveRepositoryPathArgs", () => {
     });
   });
 
+  it("roots both sides of a revision move even if the old path is gone", async () => {
+    const resolved = await resolveRepositoryPathArgs(
+      makeArgs({
+        loreLibCall: "revisionDiff" as InvokeArguments["loreLibCall"],
+        loreLibArgs: { paths: ["old.ts", "new.ts"] },
+      }),
+      roots()
+    );
+    expect(resolved.loreLibArgs).toEqual({
+      paths: [path.join(root, "old.ts"), path.join(root, "new.ts")],
+    });
+  });
   it("translates fileHistory's single path the same way", async () => {
     const resolved = await resolveRepositoryPathArgs(
       makeArgs({

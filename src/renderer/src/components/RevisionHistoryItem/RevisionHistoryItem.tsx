@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Epic Games, Inc.
+// SPDX-FileCopyrightText: 2026 Edenlia
 // SPDX-License-Identifier: MIT
 
 import {
@@ -36,7 +37,7 @@ import { safeMarkdownComponents } from "./safeMarkdownLink";
 import type { AvatarProps } from "@epicgames/eds-react";
 import type { LoreRevisionHistoryEntryEventData } from "@lore-vcs/sdk/types/events";
 import type { RevisionHistoryMetadataResolved } from "@renderer/state/selectors/lastLoadedRepositoryRevisionsSelector";
-import type { ComponentProps, CSSProperties } from "react";
+import type { ComponentProps, CSSProperties, ReactNode } from "react";
 import type { Components } from "react-markdown";
 
 const revisionItemIconWrapperStyle: CssProps = {
@@ -257,6 +258,7 @@ export interface RevisionHistoryItemProps {
   metadata: RevisionHistoryMetadataResolved;
   isFirst: boolean;
   isLast: boolean;
+  details?: ReactNode;
   isSelected: boolean;
   isCurrent: boolean;
   isNewerThanCurrent: boolean;
@@ -279,6 +281,7 @@ export const RevisionHistoryItem = memo(
         metadata,
         isFirst,
         isLast,
+        details,
         isSelected,
         isCurrent,
         isNewerThanCurrent,
@@ -326,8 +329,8 @@ export const RevisionHistoryItem = memo(
       });
 
       // The branch-point row is static: never expandable/selectable.
-      const hasMetadataMessage = !isBranchPoint && Boolean(metadata.message);
-      const isExpanded = isSelected && hasMetadataMessage;
+      const canExpand = !isBranchPoint;
+      const isExpanded = isSelected && canExpand;
       const showBottomRadius = isLast && !isExpanded;
 
       let iconWrapperCss: CssProps;
@@ -379,7 +382,7 @@ export const RevisionHistoryItem = memo(
               borderTopRightRadius: isFirst ? spacing(3) : 0,
               borderBottomLeftRadius: showBottomRadius ? spacing(3) : 0,
               borderBottomRightRadius: showBottomRadius ? spacing(3) : 0,
-              cursor: hasMetadataMessage ? "pointer" : "default",
+              cursor: canExpand ? "pointer" : "default",
             }}
             onClick={() => onClick(revision)}
             onMouseEnter={() => {
@@ -387,7 +390,7 @@ export const RevisionHistoryItem = memo(
             }}
           >
             <div css={revisionItemChevronStyle}>
-              {hasMetadataMessage ? (
+              {canExpand ? (
                 isSelected ? (
                   <ChevronDownIcon size={16} />
                 ) : (
@@ -495,18 +498,21 @@ export const RevisionHistoryItem = memo(
                   borderBottomRightRadius: isLast ? spacing(3) : 0,
                 }}
               >
-                <div
-                  css={[markdownContentStyle, descriptionScrollStyle]}
-                  data-testid="revision-description"
-                >
-                  <ReactMarkdown
-                    remarkPlugins={remarkPlugins}
-                    components={markdownComponents}
-                    urlTransform={descriptionUrlTransform}
+                {metadata.message && (
+                  <div
+                    css={[markdownContentStyle, descriptionScrollStyle]}
+                    data-testid="revision-description"
                   >
-                    {metadata.message}
-                  </ReactMarkdown>
-                </div>
+                    <ReactMarkdown
+                      remarkPlugins={remarkPlugins}
+                      components={markdownComponents}
+                      urlTransform={descriptionUrlTransform}
+                    >
+                      {metadata.message}
+                    </ReactMarkdown>
+                  </div>
+                )}
+                {details}
               </div>
             </>
           )}
@@ -519,6 +525,7 @@ export const RevisionHistoryItem = memo(
     prev.onClick === next.onClick &&
     prev.revision.revision === next.revision.revision &&
     prev.metadata === next.metadata &&
+    prev.details === next.details &&
     prev.isSelected === next.isSelected &&
     prev.isCurrent === next.isCurrent &&
     prev.isFirst === next.isFirst &&

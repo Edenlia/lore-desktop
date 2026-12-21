@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Epic Games, Inc.
+// SPDX-FileCopyrightText: 2026 Edenlia
 // SPDX-License-Identifier: MIT
 
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
@@ -1762,6 +1763,7 @@ describe("isCancellable — writes are never cancellable", () => {
     "repositoryInfo",
     "fileDiff",
     "fileHistory",
+    "revisionDiff",
     "branchList",
     // Read-only: computes the three-way diff and writes nothing.
     "branchDiff",

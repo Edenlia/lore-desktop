@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Epic Games, Inc.
+// SPDX-FileCopyrightText: 2026 Edenlia
 // SPDX-License-Identifier: MIT
 
 import type { InvokeArguments } from "./invoke";
@@ -74,6 +75,7 @@ export function isCancellable(args: InvokeArguments): boolean {
     case "repositoryClone":
     case "repositoryList":
     case "repositoryInfo":
+    case "revisionDiff":
     case "fileDiff":
     case "fileHistory":
     case "branchList":

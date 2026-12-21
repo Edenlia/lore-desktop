@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Epic Games, Inc.
+// SPDX-FileCopyrightText: 2026 Edenlia
 // SPDX-License-Identifier: MIT
 
 // Every path a renderer-supplied `loreLibArgs` can name, confined to a root
@@ -111,6 +112,8 @@ const PATH_ARG_SCHEMA = {
   // Reads through a storage handle; its repository arg is an id, not a path.
   revisionGraphBranchList: NO_PATHS,
   revisionGraphBranchResolve: NO_PATHS,
+  // Despite the SDK docs, relative diff paths resolve against the worker cwd.
+  revisionDiff: { repository: ["paths"] },
   revisionHistory: NO_PATHS,
   revisionInfo: NO_PATHS,
   // `rootFiles` and `view` are confined to the repository (not used today).

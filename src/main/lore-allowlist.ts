@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Epic Games, Inc.
+// SPDX-FileCopyrightText: 2026 Edenlia
 // SPDX-License-Identifier: MIT
 
 // The only lore SDK commands a LORE_INVOKE may run, checked in main by both
@@ -45,6 +46,7 @@ export const LORE_COMMAND_NAMES = [
   "repositoryList",
   "repositoryStatus",
   "revisionCommit",
+  "revisionDiff",
   "revisionGraphBranchList",
   "revisionGraphBranchResolve",
   "revisionHistory",

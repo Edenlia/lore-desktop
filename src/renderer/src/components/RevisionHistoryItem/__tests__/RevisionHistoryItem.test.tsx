@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Epic Games, Inc.
+// SPDX-FileCopyrightText: 2026 Edenlia
 // SPDX-License-Identifier: MIT
 
 import { clearDescriptionImageCache } from "@renderer/utils/descriptionImageCache";
@@ -132,6 +133,13 @@ describe("RevisionHistoryItem — description markdown", () => {
   function renderMessage(message: string) {
     return renderItem({ isSelected: true, metadata: { ...METADATA, message } });
   }
+
+  it("shows file details for a selected revision without a description", () => {
+    renderItem({ isSelected: true, details: <span>ship.ts</span> });
+
+    expect(screen.getByText("ship.ts")).toBeTruthy();
+    expect(screen.queryByTestId("revision-description")).toBeNull();
+  });
 
   it("renders GFM strikethrough as <del>, not raw tildes", () => {
     const { container } = renderMessage("keep ~~dropped~~ text");

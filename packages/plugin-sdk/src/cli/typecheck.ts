@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Epic Games, Inc.
+// SPDX-FileCopyrightText: 2026 Edenlia
 // SPDX-License-Identifier: MIT
 
 // The plugin's own tsconfig.json is authoritative: it is what the author's
@@ -134,7 +135,8 @@ function loadConfig(
   const unrecoverable: TypeScriptApi.Diagnostic[] = [];
 
   const parsed = ts.getParsedCommandLineOfConfigFile(
-    configPath,
+    // TypeScript compares the input name with its slash-normalized name when attaching JSON diagnostics.
+    configPath.split(path.sep).join("/"),
     { noEmit: true },
     {
       ...ts.sys,

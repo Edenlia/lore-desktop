@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Epic Games, Inc.
+// SPDX-FileCopyrightText: 2026 Edenlia
 // SPDX-License-Identifier: MIT
 
 import {
@@ -786,6 +787,7 @@ describe("readDirPage pagination", () => {
     expect(page).toEqual({ entries: [], totalCount: 12 });
   });
 
+  // Creating and removing thousands of entries can exceed five seconds on Windows under coverage.
   it("defaults and clamps the page size", async () => {
     const big = mkdtempSync(join(tmpdir(), "rdt-big-"));
     try {
@@ -802,7 +804,7 @@ describe("readDirPage pagination", () => {
     } finally {
       rmSync(big, { recursive: true, force: true });
     }
-  });
+  }, 20_000);
 
   it("bounds pre-slice lstat calls when a directory has many symlinks", async () => {
     const many = mkdtempSync(join(tmpdir(), "rdt-links-"));
@@ -823,7 +825,7 @@ describe("readDirPage pagination", () => {
     } finally {
       rmSync(many, { recursive: true, force: true });
     }
-  });
+  }, 20_000);
 
   it("keeps page order equal to display order above the symlink probe cap", async () => {
     const mixed = realpathSync(mkdtempSync(join(tmpdir(), "rdt-mixed-")));
@@ -860,5 +862,5 @@ describe("readDirPage pagination", () => {
     } finally {
       rmSync(mixed, { recursive: true, force: true });
     }
-  });
+  }, 20_000);
 });

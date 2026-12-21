@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Epic Games, Inc.
+// SPDX-FileCopyrightText: 2026 Edenlia
 // SPDX-License-Identifier: MIT
 
 // The context menu turns an absolute path from the tree's DOM attribute into
@@ -8,7 +9,12 @@
 //
 // @vitest-environment jsdom
 
+import {
+  buildFileBrowserUrl,
+  buildRevisionsUrl,
+} from "@renderer/utils/urlHelpers";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { push } from "redux-first-history";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -34,7 +40,7 @@ vi.mock("@renderer/state/hooks", () => ({
   useAppSelector: (selector: { _key?: string } | ((s: unknown) => unknown)) =>
     typeof selector === "function" && !("_key" in selector)
       ? selector({
-          router: { location: undefined },
+          router: { location: selectorValues.location },
           revisions: { isCommitting: selectorValues.isCommitting ?? false },
         })
       : selectorValues[(selector as { _key?: string })._key ?? ""],
@@ -207,6 +213,21 @@ function setPlatform(platform: string) {
 }
 
 describe("FilesTreeContextMenuConnected — repo-relative path gating", () => {
+  it("opens Revisions with the exact file path, including URL delimiters", () => {
+    setState({ location: { pathname: buildFileBrowserUrl("repo-1", "main") } });
+    contextTarget.fullPath = "/repo/src/foo #1&2.txt";
+    render(<FilesTreeContextMenuConnected />);
+    fireEvent.click(buttonFor("filesTree.contextMenu.history")!);
+    expect(dispatchMock).toHaveBeenCalledWith(
+      push(buildRevisionsUrl("repo-1") + "?file=src%2Ffoo+%231%262.txt")
+    );
+  });
+  it("does not offer file history for a directory", () => {
+    setState({ location: { pathname: buildFileBrowserUrl("repo-1", "main") } });
+    contextTarget.nodeType = "directory";
+    render(<FilesTreeContextMenuConnected />);
+    expect(buttonFor("filesTree.contextMenu.history")).toBeNull();
+  });
   it("offers Unstage for a file the status list reports as staged", () => {
     render(<FilesTreeContextMenuConnected />);
 

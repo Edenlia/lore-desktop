@@ -56,6 +56,7 @@ import { Virtualizer } from "virtua";
 
 import type { LoreRevisionHistoryEntryEventData } from "@lore-vcs/sdk/types/events";
 import type { OperationHandle } from "@renderer/observability/operation";
+import type { FileRevision } from "@renderer/state/actions/revisionFileHistory";
 import type { CssProps } from "@renderer/theme/styles";
 
 const walkKey = (
@@ -113,13 +114,14 @@ const loadingPlaceholderStyle: CssProps = {
   alignItems: "center",
   gap: spacing(1.5),
 };
-
 export interface IRevisionsHistoryConnectedProps {
+  fileRevisions?: FileRevision[];
   scrollElement?: HTMLDivElement | null;
 }
 
 export const RevisionsHistoryConnected = ({
   scrollElement,
+  fileRevisions,
 }: IRevisionsHistoryConnectedProps) => {
   const { t } = useTranslation();
   const dispatch = useAppDispatch();
@@ -137,7 +139,9 @@ export const RevisionsHistoryConnected = ({
   const selectedRevisionsBranchId = useAppSelector(
     revisionsHistorySelectedBranchIdSelector
   );
-  const revisions = useAppSelector(lastLoadedRepositoryRevisionsSelector);
+  const branchRevisions = useAppSelector(lastLoadedRepositoryRevisionsSelector);
+  const revisions = fileRevisions ?? branchRevisions;
+  const filtered = Boolean(fileRevisions);
   const oldestBranchId = revisions[revisions.length - 1]?.metadata.branch;
   const branchPointBranchName = useAppSelector((state) =>
     oldestBranchId && oldestBranchId !== selectedRevisionsBranchId
@@ -232,6 +236,7 @@ export const RevisionsHistoryConnected = ({
     // Mid-switch the selected branch is only the optimistic target and the
     // switch has already cancelled revision reads; fetch once it settles.
     if (
+      filtered ||
       isSwitchingBranch ||
       !repositoryId ||
       !repositoryPath ||
@@ -318,6 +323,7 @@ export const RevisionsHistoryConnected = ({
     // list (see refetchCadence test). isLocalOnly is immutable per repo.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
+    filtered,
     dispatch,
     repositoryId,
     repositoryPath,
@@ -330,6 +336,7 @@ export const RevisionsHistoryConnected = ({
     // placeholder leaves the scroller "near the bottom"; paging the old
     // branch's revisions then would undo that cancel.
     if (
+      filtered ||
       isLoadingMoreRef.current ||
       isSwitchingBranchRef.current ||
       !scrollElement
@@ -394,7 +401,7 @@ export const RevisionsHistoryConnected = ({
           )
       );
     }
-  }, [scrollElement, dispatch, walks]);
+  }, [filtered, scrollElement, dispatch, walks]);
 
   useEffect(() => {
     if (!scrollElement) return;
@@ -412,13 +419,16 @@ export const RevisionsHistoryConnected = ({
   // Repo switches while the Revisions route stays mounted are covered by
   // loreLoadRepository's cross-repo cancelReads("revisionHistory", isOtherRepository).
   useEffect(() => {
+    // Clearing a file filter mounts the branch list before this cleanup runs.
+    // The filtered list owns no branch reads and must not cancel the new one.
+    if (filtered) return;
     return () => {
       cancelReads(
         "revisionHistory",
         (read) => read.surface === "revisionsPage"
       );
     };
-  }, []);
+  }, [filtered]);
 
   // When a batch finishes loading, check if the user is still near the bottom
   // and proactively trigger the next batch without requiring another scroll.
@@ -504,12 +514,13 @@ export const RevisionsHistoryConnected = ({
                   const isCurrent = item.revision === currentRevision;
 
                   const isNewerThanCurrent =
-                    currentRevisionIndex === -1 ||
+                    (!filtered && currentRevisionIndex === -1) ||
                     (currentRevisionIndex > 0 && index < currentRevisionIndex);
 
                   // onlyBranch includes the fork revision, which is on the parent
                   // branch; render it as the static "branched from" row.
                   const isBranchPoint = Boolean(
+                    !filtered &&
                     selectedRevisionsBranchId &&
                     item.metadata.branch !== selectedRevisionsBranchId
                   );
@@ -521,7 +532,12 @@ export const RevisionsHistoryConnected = ({
                       isLast={isLast}
                       isSelected={isSelected}
                       details={
-                        isSelected && <RevisionDetails revision={item} />
+                        isSelected && (
+                          <RevisionDetails
+                            revision={item}
+                            filePath={fileRevisions?.[index]?.path}
+                          />
+                        )
                       }
                       isCurrent={isCurrent}
                       isNewerThanCurrent={isNewerThanCurrent}

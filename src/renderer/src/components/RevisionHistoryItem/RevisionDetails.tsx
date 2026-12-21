@@ -14,7 +14,7 @@ import {
   lastLoadedRepositoryServerUrlSelector,
 } from "@renderer/state/selectors/lastLoadedRepositorySelector";
 import { spacing } from "@renderer/theme/spacing";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Virtualizer } from "virtua";
 
@@ -23,6 +23,7 @@ import type {
   ChangedFile,
   RevisionComparison,
 } from "@renderer/state/actions/revisionChanges";
+import type { VirtualizerHandle } from "virtua";
 
 const labels = {
   [LoreFileAction.ADD]: "revisions.added",
@@ -101,10 +102,16 @@ function Patch({
   );
 }
 
-function Changes({ request }: { request: RevisionComparison }) {
+function Changes({
+  request,
+  filePath,
+}: {
+  request: RevisionComparison;
+  filePath?: string;
+}) {
   const { t } = useTranslation();
   const [files, setFiles] = useState<ChangedFile[] | null>();
-  const [selected, setSelected] = useState<ChangedFile>();
+  const [choice, setSelected] = useState<ChangedFile>();
   useEffect(() => {
     const controller = new AbortController();
     listRevisionChanges(request, controller.signal)
@@ -116,9 +123,22 @@ function Changes({ request }: { request: RevisionComparison }) {
       });
     return () => controller.abort();
   }, [request]);
+  const fileList = useRef<VirtualizerHandle>(null);
+  const match = useMemo(
+    () =>
+      filePath && files
+        ? files.findIndex((file) => file.path === filePath)
+        : -1,
+    [files, filePath]
+  );
+  useEffect(() => {
+    if (match >= 0)
+      fileList.current?.scrollToIndex(match, { align: "nearest" });
+  }, [match]);
   if (files === undefined)
     return <div role="status">{t("revisions.loadingChanges")}</div>;
   if (files === null) return <div role="alert">{t("revisions.readError")}</div>;
+  const selected = choice ?? files[match];
   return (
     <section css={{ fontSize: 13, padding: spacing(1, 0) }}>
       <strong>{t("revisions.changes", { count: files.length })}</strong>
@@ -136,7 +156,7 @@ function Changes({ request }: { request: RevisionComparison }) {
           <div
             css={{ maxHeight: "38vh", overflow: "auto", padding: spacing(1) }}
           >
-            <Virtualizer data={files}>
+            <Virtualizer ref={fileList} data={files}>
               {(file) => (
                 <button
                   key={file.path}
@@ -205,7 +225,9 @@ function Changes({ request }: { request: RevisionComparison }) {
 
 export function RevisionDetails({
   revision,
+  filePath,
 }: {
+  filePath?: string;
   revision: LoreRevisionHistoryEntryEventData;
 }) {
   const repositoryPath = useAppSelector(
@@ -230,5 +252,7 @@ export function RevisionDetails({
     [repositoryPath, repository, remoteUrl, hash, parent]
   );
   if (!repositoryPath || !repository) return null;
-  return <Changes key={repository + hash} request={request} />;
+  return (
+    <Changes filePath={filePath} key={repository + hash} request={request} />
+  );
 }

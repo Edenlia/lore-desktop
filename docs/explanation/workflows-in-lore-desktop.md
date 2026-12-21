@@ -43,9 +43,11 @@ A **commit** records a snapshot of your changes as a new revision in the branch'
 1. **Edit:** You change files in any tool, such as a code editor or an image editor. The app watches the repository folder, so saved changes appear in the **Files** tree with their status icons.
 2. **Stage:** **Commit Changes** opens the list of changes. There you choose which files go into the commit, either all at once with **Stage all** or one at a time. The stage is the set of changes the next commit records.
 3. **Commit:** You write a **Summary** of the change and, if you want, a longer **Description**. The commit button names the branch you're committing to.
-4. **Review:** The app opens **Revisions**, where your commit appears in the branch's history. Expanding an entry shows its description.
+4. **Review:** The app opens **Revisions**, where your commit appears in the branch's history. Expand an entry to read its description and see the files it changed. Select a file to see its text diff against the first parent. The first revision lists files as additions.
 
 The **Revisions** tab lists the history of a branch, with the author, date, and revision number of each entry. The **Branch** selector shows another branch's history.
+
+To trace a file, right-click it in **File Browser** and choose **View File History**. **Revisions** shows changes to that file on the selected branch, following recorded renames. Choose another **Branch** to review the same path there without switching your working copy. Changes made before the branch split are excluded. Expand a revision to see the file’s diff. **Clear filter** restores the full history of the selected branch.
 
 For the steps, see [Commit changes](../how-to/commit-changes.md).
 

@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Epic Games, Inc.
+// SPDX-FileCopyrightText: 2026 Edenlia
 // SPDX-License-Identifier: MIT
 
 import {
@@ -6,6 +7,7 @@ import {
   ArrowTurnUpLeftIcon,
   ArrowUpRightFromSquareIcon,
   Button,
+  ClockIcon,
   EyeSlashIcon,
   FileMinusIcon,
   FilePlusIcon,
@@ -56,6 +58,8 @@ import {
   toRepositoryRelativePathOrNull,
 } from "@renderer/utils/toRepositoryRelativePaths";
 import {
+  buildRevisionsUrl,
+  matchFileBrowserPath,
   buildSubmitFlowUrl,
   matchSubmitFlowPath,
 } from "@renderer/utils/urlHelpers";
@@ -491,6 +495,29 @@ export const FilesTreeContextMenuConnected = () => {
                 >
                   {t("filesTree.contextMenu.open")}
                 </Button>
+                {nodeType === "file" &&
+                  relativePath &&
+                  repositoryId &&
+                  matchFileBrowserPath(location?.pathname ?? "") &&
+                  !isRepositoryMetadataPath(relativePath) && (
+                    <Button
+                      css={contextMenuItemStyle}
+                      icon={<ClockIcon css={contextMenuIconStyle} />}
+                      variant="ghost"
+                      onClick={() => {
+                        hide();
+                        dispatch(
+                          push(
+                            buildRevisionsUrl(repositoryId) +
+                              "?" +
+                              new URLSearchParams({ file: relativePath })
+                          )
+                        );
+                      }}
+                    >
+                      {t("filesTree.contextMenu.history")}
+                    </Button>
+                  )}
                 {nodeType === "file" && canOpenWith(platform) ? (
                   <Button
                     css={contextMenuItemStyle}

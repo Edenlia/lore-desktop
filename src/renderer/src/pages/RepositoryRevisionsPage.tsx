@@ -1,16 +1,19 @@
 // SPDX-FileCopyrightText: 2026 Epic Games, Inc.
+// SPDX-FileCopyrightText: 2026 Edenlia
 // SPDX-License-Identifier: MIT
 
-import { Text } from "@epicgames/eds-react";
+import { Button, Text } from "@epicgames/eds-react";
 import { ReloadRevisionsButtonConnected } from "@renderer/components/connected/ReloadRevisionsButtonConnected";
 import { RevisionsBranchSelectorConnected } from "@renderer/components/connected/RevisionsBranchSelectorConnected";
 import { RevisionsHistoryConnected } from "@renderer/components/connected/RevisionsHistoryConnected";
+import { FileHistoryConnected } from "@renderer/components/connected/RevisionsHistoryConnected/FileHistoryConnected";
 import { REVISIONS_CONTAINER_NAME } from "@renderer/components/RevisionHistoryItem/revisionGridColumns";
 import { repositoryContentStyle } from "@renderer/layouts/RepositoryRouteLayout";
 import { spacing } from "@renderer/theme/spacing";
 import { alignedItemsWithSpacingStyle } from "@renderer/theme/styles";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useSearchParams } from "react-router-dom";
 
 import type { CssProps } from "@renderer/theme/styles";
 
@@ -38,11 +41,16 @@ const revisionsScrollAreaStyle: CssProps = {
   margin: spacing(0, 4),
 };
 const revisionsHeaderFiltersStyle: CssProps = {
-  display: "inline-block",
+  display: "flex",
+  flexWrap: "wrap",
+  alignItems: "flex-end",
+  gap: spacing(2),
   margin: spacing(2, 0),
 };
 
 export const RepositoryRevisionsPage = () => {
+  const [params, setParams] = useSearchParams();
+  const file = params.get("file");
   const { t } = useTranslation();
   const [scrollElement, setScrollElement] = useState<HTMLDivElement | null>(
     null
@@ -53,14 +61,56 @@ export const RepositoryRevisionsPage = () => {
       <header css={revisionsHeaderWrapperStyle}>
         <div css={alignedItemsWithSpacingStyle}>
           <Text variant="headingMD">{t("revisions")}</Text>
-          <ReloadRevisionsButtonConnected />
+          {!file && <ReloadRevisionsButtonConnected />}
         </div>
         <div css={revisionsHeaderFiltersStyle}>
           <RevisionsBranchSelectorConnected />
+          {file && (
+            <div
+              css={{
+                display: "flex",
+                flexDirection: "column",
+                gap: spacing(1),
+                minWidth: 0,
+                flex: "1 1 240px",
+              }}
+            >
+              <Text variant="uiSM" color="secondary">
+                {t("revisions.fileFilter")}
+              </Text>
+              <div css={alignedItemsWithSpacingStyle}>
+                <Text
+                  variant="uiMDMedium"
+                  color="secondary"
+                  title={file}
+                  noWrap
+                  overflow="ellipsis"
+                  css={{ userSelect: "text" }}
+                >
+                  {file}
+                </Text>
+                <Button
+                  variant="ghost"
+                  css={{ flexShrink: 0 }}
+                  onClick={() => {
+                    const updated = new URLSearchParams(params);
+                    updated.delete("file");
+                    setParams(updated);
+                  }}
+                >
+                  {t("revisions.clearFilter")}
+                </Button>
+              </div>
+            </div>
+          )}
         </div>
       </header>
       <div ref={setScrollElement} css={revisionsScrollAreaStyle}>
-        <RevisionsHistoryConnected scrollElement={scrollElement} />
+        {file ? (
+          <FileHistoryConnected path={file} scrollElement={scrollElement} />
+        ) : (
+          <RevisionsHistoryConnected scrollElement={scrollElement} />
+        )}
       </div>
     </div>
   );

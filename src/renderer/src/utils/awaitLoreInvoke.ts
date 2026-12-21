@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Epic Games, Inc.
+// SPDX-FileCopyrightText: 2026 Edenlia
 // SPDX-License-Identifier: MIT
 
 import { LoreErrorCode, LoreEventTag } from "@lore-vcs/sdk/types/enums";
@@ -251,6 +252,7 @@ export async function awaitLoreInvoke<T>(
                       errorFallback ??
                       "Lore command failed"
                   ),
+                  { status: result.status },
                   result.status === LoreErrorCode.WOULD_BLOCK
                     ? { name: WOULD_BLOCK_ERROR_NAME }
                     : {}

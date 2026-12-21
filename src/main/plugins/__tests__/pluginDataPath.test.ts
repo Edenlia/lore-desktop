@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Epic Games, Inc.
+// SPDX-FileCopyrightText: 2026 Edenlia
 // SPDX-License-Identifier: MIT
 
 import {
@@ -20,7 +21,7 @@ import {
   resolvePluginDataPath,
 } from "../pluginDataPath";
 
-const root = path.join(path.sep, "userData", PLUGIN_DATA_DIR);
+const root = path.resolve(path.sep, "userData", PLUGIN_DATA_DIR);
 
 describe("assertOwnPluginDataDir", () => {
   let tmp: string;

@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Epic Games, Inc.
+// SPDX-FileCopyrightText: 2026 Edenlia
 // SPDX-License-Identifier: MIT
 
 // Shared open/load/list/close boilerplate for loreRepositoryViewListFiles.ts
@@ -48,13 +49,28 @@ export interface WithLoreViewsFolderRequest extends RepositoryRevisionPin {
 // loreRevisionTreeListChildren — this is a small, infrequent lookup, not a
 // hot path worth holding a handle open for.
 export async function withLoreViewsFolder<T>(
+  request: WithLoreViewsFolderRequest,
+  fn: (ctx: LoreViewsFolderContext) => Promise<T>
+): Promise<T> {
+  return withRevisionTree(request, async ({ storeHandleId, listChildren }) => {
+    const rootChildren = await listChildren(0);
+    const viewsFolder = rootChildren.find(
+      (child) =>
+        child.kind === LoreNodeType.DIRECTORY &&
+        String(child.name) === VIEWS_FOLDER_NAME
+    );
+
+    return await fn({ storeHandleId, viewsFolder, listChildren });
+  });
+}
+export async function withRevisionTree<T>(
   {
     repositoryPath,
     repository,
     revision,
     remoteUrl,
   }: WithLoreViewsFolderRequest,
-  fn: (ctx: LoreViewsFolderContext) => Promise<T>
+  fn: (ctx: Omit<LoreViewsFolderContext, "viewsFolder">) => Promise<T>
 ): Promise<T> {
   let storeHandleId: number | undefined;
   let treeHandleId: number | undefined;
@@ -133,14 +149,7 @@ export async function withLoreViewsFolder<T>(
       throw new Error("revisionTreeLoad did not report a handle");
     }
 
-    const rootChildren = await listChildren(0);
-    const viewsFolder = rootChildren.find(
-      (child) =>
-        child.kind === LoreNodeType.DIRECTORY &&
-        String(child.name) === VIEWS_FOLDER_NAME
-    );
-
-    return await fn({ storeHandleId, viewsFolder, listChildren });
+    return await fn({ storeHandleId, listChildren });
   } finally {
     // Best-effort: a close failure must not shadow a real error above — a
     // leaked handle is reaped by the SDK's own cleanup.

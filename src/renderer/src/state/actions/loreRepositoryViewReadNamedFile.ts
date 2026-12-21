@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Epic Games, Inc.
+// SPDX-FileCopyrightText: 2026 Edenlia
 // SPDX-License-Identifier: MIT
 
 // Fetches a named view file's content from LoreViews/ at the pinned
@@ -30,6 +31,7 @@ import { VIEWS_FOLDER_NAME, withLoreViewsFolder } from "./withLoreViewsFolder";
 import type { WithLoreViewsFolderRequest } from "./withLoreViewsFolder";
 import type { LoreStorageGetArgs } from "@lore-vcs/sdk/types/args";
 import type {
+  LoreRevisionTreeChildEventData,
   LoreStorageGetDataEventData,
   LoreStorageGetItemCompleteEventData,
 } from "@lore-vcs/sdk/types/events";
@@ -67,90 +69,14 @@ export const loreRepositoryViewReadNamedFile = createAsyncThunk<
           );
         }
 
-        let chunks: { offset: number; bytes: Uint8Array }[] = [];
-        let receivedBytes = 0;
-        let isOversized = false;
-        // The metadata size is only the store's claim; the cap applies to
-        // what actually arrives, and the read is abandoned once it's passed.
-        const abortOversized = new AbortController();
-        let itemError: { errorCode: number; message: string } | undefined;
-        try {
-          await awaitLoreInvoke<LoreStorageGetArgs>({
-            resolveOnComplete: true,
-            signal: abortOversized.signal,
-            args: {
-              commandId: ulid(),
-              loreLibCall: "storageGet",
-              repositoryPath,
-              loreLibArgs: {
-                handle: { handleId: storeHandleId },
-                items: [
-                  {
-                    id: 1,
-                    partition: repository,
-                    address: file.address,
-                    offset: 0,
-                    length: 0,
-                    // false + zero-length dataOut: deliver via STORAGE_GET_DATA
-                    // events (reassembled below), not one buffer or fragment.
-                    streaming: false,
-                    localCache: false,
-                    dataOut: { ptr: new Uint8Array(0), len: 0 },
-                  },
-                ],
-              },
-            },
-            onEvent: (event) => {
-              if (event.tag === LoreEventTag.STORAGE_GET_DATA) {
-                if (isOversized) return;
-                const data = event.data as LoreStorageGetDataEventData;
-                const bytes = data.bytes as Uint8Array;
-                receivedBytes += bytes.length;
-                if (receivedBytes > MAX_VIEW_FILE_BYTES) {
-                  isOversized = true;
-                  chunks = [];
-                  abortOversized.abort();
-                  return;
-                }
-                chunks.push({ offset: data.offset, bytes });
-              } else if (event.tag === LoreEventTag.STORAGE_GET_ITEM_COMPLETE) {
-                const data = event.data as LoreStorageGetItemCompleteEventData;
-                if (data.error.errorCode !== LoreErrorCode.NONE) {
-                  itemError = data.error;
-                }
-              }
-            },
-            errorFallback: `Failed to read "${fileName}"`,
-          });
-        } catch (err) {
-          if (!isOversized) throw err;
-        }
-        if (isOversized) {
-          throw new Error(
-            `"${fileName}" is over the ${MAX_VIEW_FILE_BYTES}-byte limit`
-          );
-        }
-        if (itemError) {
-          throw new Error(
-            itemError.message ||
-              `Failed to read "${fileName}" (error ${itemError.errorCode})`
-          );
-        }
-
-        // No Buffer here: this runs in the renderer, which doesn't have
-        // Node's globals (contextIsolation/no nodeIntegration in main/index.ts).
-        chunks.sort((a, b) => a.offset - b.offset);
-        const totalLength = chunks.reduce(
-          (sum, chunk) => sum + chunk.bytes.length,
-          0
-        );
-        const combined = new Uint8Array(totalLength);
-        let position = 0;
-        for (const chunk of chunks) {
-          combined.set(chunk.bytes, position);
-          position += chunk.bytes.length;
-        }
-        const content = decodeWithBom(combined.buffer);
+        const content = await readRevisionFile({
+          repositoryPath,
+          repository,
+          storeHandleId,
+          fileName,
+          address: file.address,
+          maxBytes: MAX_VIEW_FILE_BYTES,
+        });
         const ruleCount = splitViewFileContent(content).length;
         if (ruleCount > MAX_VIEW_RULES) {
           throw new Error(
@@ -161,3 +87,104 @@ export const loreRepositoryViewReadNamedFile = createAsyncThunk<
       }
     )
 );
+
+export async function readRevisionFile({
+  repositoryPath,
+  repository,
+  storeHandleId,
+  fileName,
+  address,
+  maxBytes,
+}: {
+  repositoryPath: string;
+  repository: string;
+  storeHandleId: number;
+  fileName: string;
+  address: LoreRevisionTreeChildEventData["address"];
+  maxBytes: number;
+}) {
+  let chunks: { offset: number; bytes: Uint8Array }[] = [];
+  let receivedBytes = 0;
+  let isOversized = false;
+  // The metadata size is only the store's claim; the cap applies to
+  // what actually arrives, and the read is abandoned once it's passed.
+  const abortOversized = new AbortController();
+  let itemError: { errorCode: number; message: string } | undefined;
+  try {
+    await awaitLoreInvoke<LoreStorageGetArgs>({
+      resolveOnComplete: true,
+      signal: abortOversized.signal,
+      args: {
+        commandId: ulid(),
+        loreLibCall: "storageGet",
+        repositoryPath,
+        loreLibArgs: {
+          handle: { handleId: storeHandleId },
+          items: [
+            {
+              id: 1,
+              partition: repository,
+              address,
+              offset: 0,
+              length: 0,
+              // false + zero-length dataOut: deliver via STORAGE_GET_DATA
+              // events (reassembled below), not one buffer or fragment.
+              streaming: false,
+              localCache: false,
+              dataOut: { ptr: new Uint8Array(0), len: 0 },
+            },
+          ],
+        },
+      },
+      onEvent: (event) => {
+        if (event.tag === LoreEventTag.STORAGE_GET_DATA) {
+          if (isOversized) return;
+          const data = event.data as LoreStorageGetDataEventData;
+          const bytes = data.bytes as Uint8Array;
+          receivedBytes += bytes.length;
+          if (receivedBytes > maxBytes) {
+            isOversized = true;
+            chunks = [];
+            abortOversized.abort();
+            return;
+          }
+          chunks.push({ offset: data.offset, bytes });
+        } else if (event.tag === LoreEventTag.STORAGE_GET_ITEM_COMPLETE) {
+          const data = event.data as LoreStorageGetItemCompleteEventData;
+          if (data.error.errorCode !== LoreErrorCode.NONE) {
+            itemError = data.error;
+          }
+        }
+      },
+      errorFallback: `Failed to read "${fileName}"`,
+    });
+  } catch (err) {
+    if (!isOversized) throw err;
+  }
+  if (isOversized) {
+    throw new Error(`"${fileName}" is over the ${maxBytes}-byte limit`);
+  }
+  if (itemError) {
+    throw new Error(
+      itemError.message ||
+        `Failed to read "${fileName}" (error ${itemError.errorCode})`
+    );
+  }
+
+  // No Buffer here: this runs in the renderer, which doesn't have
+  // Node's globals (contextIsolation/no nodeIntegration in main/index.ts).
+  chunks.sort((a, b) => a.offset - b.offset);
+  const totalLength = chunks.reduce(
+    (sum, chunk) => sum + chunk.bytes.length,
+    0
+  );
+  const combined = new Uint8Array(totalLength);
+  let position = 0;
+  for (const chunk of chunks) {
+    combined.set(chunk.bytes, position);
+    position += chunk.bytes.length;
+  }
+  const content = decodeWithBom(combined.buffer);
+
+  return content;
+}

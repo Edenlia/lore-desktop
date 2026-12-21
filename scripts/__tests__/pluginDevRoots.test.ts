@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Epic Games, Inc.
+// SPDX-FileCopyrightText: 2026 Edenlia
 // SPDX-License-Identifier: MIT
 
 import path from "node:path";
@@ -84,15 +85,15 @@ describe("pluginDevServing", () => {
     expect(serving.fsAllow).toEqual([
       projectRoot,
       userPluginsRoot,
-      "/Users/me/demo",
-      "/work/plugins",
+      path.resolve("/Users/me/demo"),
+      path.resolve("/work/plugins"),
     ]);
 
     // Two in-tree patterns plus one per configured root, in that order.
     expect(serving.refreshExclude).toHaveLength(4);
     const [, , demo, plugins] = serving.refreshExclude;
-    expect(demo.test("/Users/me/demo/x/dist/a.js")).toBe(true);
-    expect(plugins.test("/work/plugins/dist/a.js")).toBe(true);
+    expect(demo.test(path.resolve("/Users/me/demo/x/dist/a.js"))).toBe(true);
+    expect(plugins.test(path.resolve("/work/plugins/dist/a.js"))).toBe(true);
   });
 
   it("allows only the base roots and excludes only in-tree bundles when unset", () => {

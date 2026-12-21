@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Epic Games, Inc.
+// SPDX-FileCopyrightText: 2026 Edenlia
 // SPDX-License-Identifier: MIT
 
 import path from "node:path";
@@ -26,7 +27,11 @@ function normalizeRoot(root: string): string {
 export function pluginBundleRefreshExcludes(devRoots: string[]): RegExp[] {
   const perRoot = devRoots.map((root) => {
     const normalized = normalizeRoot(root);
-    const escaped = escapeRegExp(normalized);
+    // Vite uses forward slashes for module IDs even when resolve() returns backslashes.
+    const escaped =
+      path.sep === "\\"
+        ? normalized.split(path.sep).map(escapeRegExp).join("[\\\\/]")
+        : escapeRegExp(normalized);
     // A filesystem root is all separator, so demanding another matches nothing.
     const prefix = /[\\/]$/.test(normalized) ? escaped : `${escaped}[\\\\/]`;
     return new RegExp(`^${prefix}(?:[\\s\\S]*[\\\\/])?dist[\\\\/]`);

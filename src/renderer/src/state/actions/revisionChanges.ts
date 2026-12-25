@@ -7,6 +7,7 @@ import {
   LoreNodeType,
 } from "@lore-vcs/sdk/types/enums";
 import { awaitLoreInvoke } from "@renderer/utils/awaitLoreInvoke";
+import { diffLines } from "diff";
 import { ulid } from "ulid";
 
 import { readRevisionFile } from "./loreRepositoryViewReadNamedFile";
@@ -123,5 +124,75 @@ export async function loadRevisionPatch(
       "+" + lines.join("\n+"),
       ...(content.endsWith("\n") ? [] : ["\\ No newline at end of file"]),
     ].join("\n");
+  });
+}
+
+async function readSide(
+  request: RevisionComparison,
+  path: string,
+  signal: AbortSignal
+) {
+  return withRevisionTree(request, async ({ storeHandleId, listChildren }) => {
+    let parent = 0;
+    const parts = path.split("/").filter(Boolean);
+    for (const [index, part] of parts.entries()) {
+      signal.throwIfAborted();
+      const entry = (await listChildren(parent)).find(
+        (child) => child.name === part
+      );
+      if (!entry) return null;
+      if (index < parts.length - 1) {
+        if (entry.kind !== LoreNodeType.DIRECTORY) return null;
+        parent = entry.nodeId;
+        continue;
+      }
+      const maxBytes = 1024 * 1024;
+      if (entry.kind !== LoreNodeType.FILE || entry.size > maxBytes)
+        return null;
+      if (!entry.size) return "";
+      signal.throwIfAborted();
+      const text = await readRevisionFile({
+        ...request,
+        storeHandleId,
+        fileName: path,
+        address: entry.address,
+        maxBytes,
+      });
+      return text?.includes("\0") ? null : text;
+    }
+    return null;
+  });
+}
+
+export async function revisionSides(
+  request: RevisionComparison,
+  file: ChangedFile,
+  signal: AbortSignal
+) {
+  const before =
+    file.action === LoreFileAction.ADD
+      ? ""
+      : await readSide(
+          { ...request, revision: request.parent },
+          file.fromPath || file.path,
+          signal
+        );
+  if (before == null) return null;
+  const after =
+    file.action === LoreFileAction.DELETE
+      ? ""
+      : await readSide(request, file.path, signal);
+  if (after == null) return null;
+  signal.throwIfAborted();
+  const changes = diffLines(before, after, {
+    timeout: 150,
+    maxEditLength: 3000,
+  });
+  if (!changes) return null;
+  return changes.flatMap((change) => {
+    const prefix = change.added ? "+" : change.removed ? "-" : " ";
+    const lines = change.value.replace(/\r?\n$/, "").split(/\r?\n/);
+    if (!change.value.endsWith("\n")) lines[lines.length - 1] += " ⏎∅";
+    return lines.map((line) => prefix + line);
   });
 }

@@ -169,3 +169,17 @@ describe("lastLoadedRepositoryFileTreeSelectedFileSelector same-named folder", (
     expect(file?.rows.every((r) => r.kind === "line" && r.isInsert)).toBe(true);
   });
 });
+
+it("shows no placeholder text while loading, but accepts an actual empty file", () => {
+  const file = { content: new ArrayBuffer(0), byteLength: 0, isBinary: false };
+  const pending = buildState({
+    path: "data.json",
+    file,
+    action: LoreFileAction.ADD,
+  });
+  pending.filesTree.files[REVISION]["/data.json"].isLoading = true;
+  expect(select(pending)?.content).toBeNull();
+  expect(select(buildState({ path: "data.json", file }))?.content).toBe(
+    file.content
+  );
+});

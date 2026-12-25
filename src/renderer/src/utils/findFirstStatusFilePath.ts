@@ -16,6 +16,11 @@ const toSortKey = (filePath: string) =>
 const isConflictVariantFile = (path: string) =>
   path.endsWith("~theirs") || path.endsWith("~base") || path.endsWith("~mine");
 
+const treeOrder = new Intl.Collator(undefined, {
+  numeric: true,
+  sensitivity: "base",
+});
+
 // Returns the path of the first status file matching the predicate,
 // in tree UI order (directories-first at each level). O(n) single pass.
 export const findFirstStatusFilePath = (
@@ -31,11 +36,7 @@ export const findFirstStatusFilePath = (
 
     const candidateSortKey = toSortKey(statusFile.path);
     const candidateIsEarlier =
-      !firstFilePath ||
-      candidateSortKey.localeCompare(firstSortKey, undefined, {
-        numeric: true,
-        sensitivity: "base",
-      }) < 0;
+      !firstFilePath || treeOrder.compare(candidateSortKey, firstSortKey) < 0;
 
     if (candidateIsEarlier) {
       firstFilePath = statusFile.path;

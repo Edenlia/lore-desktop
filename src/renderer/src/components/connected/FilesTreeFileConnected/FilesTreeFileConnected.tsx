@@ -72,12 +72,12 @@ import {
 } from "@renderer/state/slices/submitFlowSlice";
 import { spacing } from "@renderer/theme/spacing";
 import { centeredBoxStyle } from "@renderer/theme/styles";
-import { decodeWithBom } from "@renderer/utils/decodeWithBom";
 import { isSupportedImage } from "@renderer/utils/isSupportedImage";
 import {
   hasNoPreciseExtension,
   isSupportedMarkdown,
 } from "@renderer/utils/isSupportedMarkdown";
+import { previewText } from "@renderer/utils/previewText";
 import { utf8ByteLength } from "@renderer/utils/utf8ByteLength";
 import {
   BlockResolutionChoice,
@@ -513,7 +513,7 @@ export const FilesTreeFileConnected = memo(
         !file.isBinary
           ? buildRowsFromParsedDiff({
               path: filePath,
-              content: decodeWithBom(file.content),
+              content: previewText(file.content),
               parsedDiff: null,
             })
           : null,

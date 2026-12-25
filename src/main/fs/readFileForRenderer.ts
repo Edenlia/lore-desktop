@@ -17,6 +17,7 @@ import {
   uassetPreviewGeneration,
 } from "./uasset/uassetPreview";
 
+import type { FsFile } from "@shared/fs";
 import type { FileHandle } from "fs/promises";
 
 const SCAN_CHUNK_BYTES = 64 * 1024;
@@ -96,6 +97,20 @@ async function readHandleBounded(
   };
 }
 
+// Electron clones Buffer as Uint8Array. React's development profiler then
+// enumerates a prop per byte. Send an opaque ArrayBuffer, copying only when
+// a slice or pooled allocation would expose bytes outside the file.
+function fileBytes(bytes: Buffer): ArrayBuffer {
+  const { buffer, byteOffset, byteLength } = bytes;
+  if (
+    buffer instanceof ArrayBuffer &&
+    byteOffset === 0 &&
+    buffer.byteLength === byteLength
+  )
+    return buffer;
+  return Uint8Array.from(bytes).buffer;
+}
+
 // Binaries return size only, skipping the content read + IPC clone that froze
 // the app on large files; .uasset/.umap add a preview parsed off-thread here.
 export async function readFileForRenderer(
@@ -105,7 +120,7 @@ export async function readFileForRenderer(
   // forceLoad is the explicit "Load preview": read whole, but only up to
   // MAX_FORCE_LOAD_BYTES.
   options: { previewLimit?: boolean; forceLoad?: boolean } = {}
-) {
+): Promise<FsFile> {
   const generation = uassetPreviewGeneration();
   const handle = await open(fullPath, "r");
   let isBinary = false;
@@ -172,7 +187,7 @@ export async function readFileForRenderer(
           };
         }
         return {
-          content: readResult.content,
+          content: fileBytes(readResult.content),
           byteLength: readResult.content.byteLength,
           size: readResult.content.byteLength,
           isBinary: false,
@@ -181,7 +196,7 @@ export async function readFileForRenderer(
 
       const content = await handle.readFile();
       return {
-        content,
+        content: fileBytes(content),
         byteLength: content.byteLength,
         size: statsSize,
         isBinary: false,

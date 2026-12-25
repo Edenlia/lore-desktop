@@ -18,9 +18,9 @@ vi.mock("virtua", () => ({
     data,
     children,
   }: {
-    data: unknown[];
+    data: ArrayLike<unknown>;
     children: (item: unknown, index: number) => ReactNode;
-  }) => <>{data.map(children)}</>,
+  }) => <>{Array.from(data, children)}</>,
 }));
 vi.mock("@renderer/state/hooks", () => ({
   useAppSelector: (select: () => unknown) => select(),

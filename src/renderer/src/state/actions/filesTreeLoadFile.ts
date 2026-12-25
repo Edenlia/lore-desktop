@@ -1,11 +1,14 @@
 // SPDX-FileCopyrightText: 2026 Epic Games, Inc.
 // SPDX-License-Identifier: MIT
 
-import { LoreEventTag } from "@lore-vcs/sdk/types/enums";
+import { LoreEventTag, LoreFileAction } from "@lore-vcs/sdk/types/enums";
 import { createAction, createAsyncThunk } from "@reduxjs/toolkit";
 import { fromOperationRef } from "@renderer/observability/operationRefs";
 import { awaitLoreInvoke } from "@renderer/utils/awaitLoreInvoke";
 import { isSupportedImage } from "@renderer/utils/isSupportedImage";
+import { LONG_LINE_LIMIT } from "@renderer/utils/longLines";
+import { previewSnapshot } from "@renderer/utils/previewText";
+import { getStatusFilesSummary } from "@renderer/utils/statusFilesSummary";
 import { ulid } from "ulid";
 
 import { lastLoadedRepositorySelector } from "../selectors/lastLoadedRepositorySelector";
@@ -36,6 +39,16 @@ export const filesTreeLoadFileContentRead = createAction<{
   file: FsFile;
 }>("filesTree/loadFile/contentRead");
 
+// Let Chromium handle pending input between the IPC clone, decoding and
+// rendering. The timeout also bounds the wait in a busy foreground tab.
+function waitForPreviewSlot() {
+  return new Promise<void>((resolve) => {
+    if (typeof window.requestIdleCallback === "function")
+      window.requestIdleCallback(() => resolve(), { timeout: 40 });
+    else setTimeout(resolve, 0);
+  });
+}
+
 export const filesTreeLoadFile = createAsyncThunk<
   {
     file: FsFile;
@@ -63,6 +76,7 @@ export const filesTreeLoadFile = createAsyncThunk<
           window.api.loadRepositoryFile(path)
         )
       : window.api.loadRepositoryFile(path));
+    signal.throwIfAborted();
     const file = isSupportedImage(path)
       ? { ...fileResult, content: EMPTY_BUFFER }
       : fileResult;
@@ -72,12 +86,35 @@ export const filesTreeLoadFile = createAsyncThunk<
     const relativePath = path.replace(/^\//, ""); // drop leading slash if present
     // A conflict's view needs the full load; its raw markers must not show first.
     // Its side files pass filePath, and each early update would rebuild the view.
+    const files = lastLoadedRepositorySelector(getState())?.statusFiles;
+    const summary = files && getStatusFilesSummary(files);
     const isConflictFile =
-      filePath !== undefined ||
-      lastLoadedRepositorySelector(getState())?.statusFiles.some(
-        (s) => s.path === relativePath && s.flagConflict
-      );
-    if (!isConflictFile && !signal.aborted) {
+      filePath !== undefined || !!summary?.conflictPaths[relativePath];
+    const json = /\.json$/i.test(relativePath);
+    const largeText = !file.isBinary && file.content.byteLength > 512 * 1024;
+    if (!isConflictFile && largeText && json) {
+      // Keep decoding and rendering in separate tasks. Allow pending input
+      // (especially a newer selection) to run before publishing this file.
+      await waitForPreviewSlot();
+      signal.throwIfAborted();
+      previewSnapshot(file.content);
+      await waitForPreviewSlot();
+      signal.throwIfAborted();
+    }
+    // A new text file already renders as entirely inserted. Requesting the
+    // same bytes as a patch duplicates the payload and blocks the Lore worker.
+    if (
+      !isConflictFile &&
+      (largeText ||
+        (json &&
+          !file.isBinary &&
+          file.content.byteLength > LONG_LINE_LIMIT)) &&
+      summary?.byPath[relativePath]?.action === LoreFileAction.ADD &&
+      !summary.duplicatesByPath[relativePath]
+    ) {
+      return { file, fileDiffData: null, metadata: null };
+    }
+    if (!isConflictFile) {
       dispatch(filesTreeLoadFileContentRead({ hashId, path, requestId, file }));
     }
     const root = repositoryPath.replace(/\/$/, ""); // drop trailing slash if present

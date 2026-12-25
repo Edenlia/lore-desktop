@@ -105,6 +105,26 @@ const textOfAtLeast = (bytes: number) =>
   textLine.repeat(Math.ceil(bytes / textLine.length));
 
 describe("readFileForRenderer", () => {
+  it.each([{}, { previewLimit: true }, { forceLoad: true }])(
+    "returns only the file bytes as an opaque ArrayBuffer (%o)",
+    async (options) => {
+      for (const size of [0, 7, SCAN_CHUNK_BYTES, SCAN_CHUNK_BYTES + 23]) {
+        const data = Buffer.alloc(size, "x");
+        const result = await readFileForRenderer(
+          write("bytes.json", data),
+          options
+        );
+        expect(result.content).toBeInstanceOf(ArrayBuffer);
+        if ("previewLimit" in options && size > TEXT_PREVIEW_MAX_BYTES) {
+          expect(result.isTooLargeToPreview).toBe(true);
+          expect(result.content.byteLength).toBe(0);
+        } else {
+          expect(Buffer.from(result.content).equals(data)).toBe(true);
+        }
+      }
+    }
+  );
+
   it("returns full content for a text file", async () => {
     const p = write("notes.txt", "hello\nworld\n");
     const r = await readFileForRenderer(p);
@@ -377,9 +397,7 @@ describe("readFileForRenderer preview size limit", () => {
 
       expect(result.isTooLargeToPreview).toBeUndefined();
       expect(result.byteLength).toBe(TEXT_PREVIEW_MAX_BYTES + 1);
-      expect((result.content as Buffer).byteLength).toBe(
-        TEXT_PREVIEW_MAX_BYTES + 1
-      );
+      expect(result.content.byteLength).toBe(TEXT_PREVIEW_MAX_BYTES + 1);
     });
 
     it("reads a forced load exactly at the cap", async () => {

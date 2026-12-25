@@ -3,6 +3,7 @@
 
 import { LoreFileAction } from "@lore-vcs/sdk/types/enums";
 import { createSelector } from "@reduxjs/toolkit";
+import { getStatusFilesSummary } from "@renderer/utils/statusFilesSummary";
 
 import { fileTreeSelectedPathSelector } from "./fileTreeSelectedPathSelector";
 import { lastLoadedRepositorySelector } from "./lastLoadedRepositorySelector";
@@ -11,8 +12,13 @@ export const lastLoadedRepositorySelectedFileStatusSelector = createSelector(
   [lastLoadedRepositorySelector, fileTreeSelectedPathSelector],
   (repository, path) => {
     const target = path.slice(1);
-    const matches = repository?.statusFiles.filter((s) => s.path === target);
-    if (!matches?.length) return undefined;
+    if (!repository) return undefined;
+    const { byPath, duplicatesByPath } = getStatusFilesSummary(
+      repository.statusFiles
+    );
+    const first = byPath[target];
+    if (!first || !duplicatesByPath[target]) return first;
+    const matches = [first, ...duplicatesByPath[target]];
     // A path can have a conflict entry and an untracked entry; prefer the
     // conflict one so the conflict view + variant loading kick in. A file
     // replaced by a same-named folder (or the reverse) adds a delete at the

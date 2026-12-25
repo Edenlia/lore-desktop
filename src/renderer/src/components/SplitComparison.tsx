@@ -3,6 +3,11 @@
 
 import { themeVars } from "@epicgames/eds-react";
 import { lineToRoot } from "@renderer/utils/highlight/highlightToHastLines";
+import {
+  blockHeightHint,
+  rowBlocks,
+  textBlocks,
+} from "@renderer/utils/longLines";
 import { toJsxRuntime } from "hast-util-to-jsx-runtime";
 import { Fragment, useMemo, useRef, useState, useLayoutEffect } from "react";
 import { jsx, jsxs } from "react/jsx-runtime";
@@ -128,6 +133,61 @@ export function comparisonRows(
   return { rows, jumps };
 }
 
+// Fold and align original line numbers first. A continuation is visual only:
+// it must not become a new change or shift the next-change target.
+export function windowComparison({
+  rows,
+  jumps,
+}: ReturnType<typeof comparisonRows>) {
+  let result: DisplayRow[] | undefined;
+  let nextJump = 0;
+  const targets: number[] = [];
+  const blocks = (cell?: Cell) =>
+    cell &&
+    (typeof cell.line === "string"
+      ? textBlocks(cell.line)
+      : rowBlocks(cell.line));
+  const part = (
+    cell: Cell | undefined,
+    parts: string[] | undefined,
+    i: number
+  ) => {
+    if (!cell || !parts) return i === 0 ? cell : undefined;
+    return i < parts.length
+      ? { number: i ? 0 : cell.number, line: parts[i] }
+      : undefined;
+  };
+  for (let i = 0; i < rows.length; i++) {
+    if (i === jumps[nextJump]) {
+      targets.push(result?.length ?? i);
+      nextJump++;
+    }
+    const row = rows[i];
+    if ("hidden" in row) {
+      result?.push(row);
+      continue;
+    }
+    const left = blocks(row.left);
+    const right = row.left?.line === row.right?.line ? left : blocks(row.right);
+    if (!left && !right) {
+      result?.push(row);
+      continue;
+    }
+    result ??= rows.slice(0, i);
+    const count = Math.max(left?.length ?? 0, right?.length ?? 0);
+    for (let j = 0; j < count; j++) {
+      result.push({
+        changed: row.changed,
+        left: part(row.left, left, j),
+        right: part(row.right, right, j),
+      });
+    }
+  }
+  return result
+    ? { rows: result, jumps: targets, wrapped: true }
+    : { rows, jumps, wrapped: false };
+}
+
 export function SplitComparison({
   lines,
   left,
@@ -148,10 +208,15 @@ export function SplitComparison({
   const [active, setActive] = useState(-1);
   const ref = useRef<VirtualizerHandle>(null);
   const pairs = useMemo(() => alignLines(lines), [lines]);
-  const { rows, jumps } = useMemo(
-    () => comparisonRows(pairs, split, fold, expanded),
+  const { rows, jumps, wrapped } = useMemo(
+    () => windowComparison(comparisonRows(pairs, split, fold, expanded)),
     [pairs, split, fold, expanded]
   );
+  // The placeholder mounts with no lines. virtua reads the estimate only
+  // on mount, so reset its measurements when the real block size arrives.
+  const itemSize = wrapped
+    ? blockHeightHint(pairs.length, rows.length, split)
+    : 21;
   const current = active < jumps.length ? active : -1;
   useLayoutEffect(() => {
     if (current >= 0)
@@ -290,8 +355,14 @@ export function SplitComparison({
           tabSize: 4,
         }}
       >
-        <Virtualizer ref={ref} data={rows} itemSize={21}>
-          {(pair, index) => {
+        <Virtualizer
+          key={itemSize ?? "auto"}
+          ref={ref}
+          data={{ length: rows.length }}
+          itemSize={itemSize}
+        >
+          {(_, index) => {
+            const pair = rows[index];
             if ("hidden" in pair)
               return (
                 <button

@@ -7,6 +7,7 @@
 export const createIsPathExcluded = (
   excludedPaths: readonly string[]
 ): ((relativePath: string) => boolean) => {
+  if (!excludedPaths.length) return () => false;
   // Null-prototype: relative paths are user-controlled.
   const excludedSet: Record<string, true> = Object.create(null);
   for (const path of excludedPaths) excludedSet[path] = true;

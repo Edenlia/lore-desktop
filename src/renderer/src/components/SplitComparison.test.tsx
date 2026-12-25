@@ -3,7 +3,11 @@
 
 import { expect, it } from "vitest";
 
-import { alignLines, comparisonRows } from "./SplitComparison";
+import {
+  alignLines,
+  comparisonRows,
+  windowComparison,
+} from "./SplitComparison";
 
 it("aligns replacements, retains unmatched rows and numbers both versions independently", () => {
   const rows = alignLines([
@@ -52,3 +56,27 @@ it("tracks line numbers when only patch hunks are available", () => {
     right: { number: 88 },
   });
 });
+
+it.each([true, false])(
+  "windows asymmetric long replacements after alignment (split %s)",
+  (split) => {
+    const long = "a".repeat(20000);
+    const pairs = alignLines(["-short", "+" + long, " context", "+last"]);
+    const { rows, jumps } = windowComparison(
+      comparisonRows(pairs, split, false, [])
+    );
+    expect(jumps).toEqual([0, rows.length - 1]);
+    expect(rows[jumps[1]]).toMatchObject({
+      right: { line: "last", number: 3 },
+    });
+    expect(
+      rows.filter((row) => "left" in row && row.left?.line === "short")
+    ).toHaveLength(1);
+    expect(
+      rows
+        .slice(0, -2)
+        .map((row) => ("right" in row ? row.right?.line : ""))
+        .join("")
+    ).toBe(long);
+  }
+);

@@ -8,6 +8,7 @@ import reducer, {
   invalidateFiles,
   pruneFilesTree,
   resetFilesTree,
+  setDirectoryListings,
   setFilesTreeFilters,
 } from "./filesTreeSlice";
 import { filesTreeForceLoadFile } from "../actions/filesTreeForceLoadFile";
@@ -44,6 +45,32 @@ const mockFile = (name: string, rel: string): FsNode => ({
 describe("filesTreeSlice", () => {
   const test = sliceTester(reducer);
   const hashId = "hash-1";
+
+  it("retains unchanged listing references and still applies real updates", () => {
+    const listing = (name: string) =>
+      setDirectoryListings({
+        hashId,
+        listings: [
+          {
+            path: "/",
+            nodes: [
+              {
+                name: "a",
+                relativePath: "a",
+                type: "directory",
+                fullPath: "/base/a",
+              },
+            ],
+          },
+          { path: "/a", nodes: [mockFile(name, "a/" + name)] },
+        ],
+      });
+    const loaded = reducer(initialState, listing("file"));
+    const again = reducer(loaded, listing("file"));
+    expect(again.list).toBe(loaded.list);
+    const changed = reducer(again, listing("other"));
+    expect(changed.list[hashId][0].children?.[0].name).toBe("other");
+  });
 
   it("setFilesTreeFilters updates state", () => {
     test(

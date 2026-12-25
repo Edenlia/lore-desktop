@@ -1,11 +1,13 @@
 // SPDX-FileCopyrightText: 2026 Epic Games, Inc.
 // SPDX-License-Identifier: MIT
 
+import { createSelector } from "@reduxjs/toolkit";
 import { replaceActiveOperation } from "@renderer/observability/activeOperations";
 import { openOperation } from "@renderer/observability/operation";
 import { toOperationRef } from "@renderer/observability/operationRefs";
 import { findFirstStatusFilePath } from "@renderer/utils/findFirstStatusFilePath";
 import { isSupportedImage } from "@renderer/utils/isSupportedImage";
+import { getStatusFilesSummary } from "@renderer/utils/statusFilesSummary";
 import {
   buildConflictsUrl,
   buildFileBrowserUrl,
@@ -24,21 +26,29 @@ import {
 import { hashRepositoryPath } from "@shared/hashRepositoryPath";
 import { LOCATION_CHANGE, push, replace } from "redux-first-history";
 
+import { createPreviewCache } from "./previewCache";
+import { filesTreeForceLoadFile } from "../actions/filesTreeForceLoadFile";
 import { filesTreeListDirectories } from "../actions/filesTreeListDirectories";
 import { filesTreeListDirectory } from "../actions/filesTreeListDirectory";
 import { filesTreeLoadFile } from "../actions/filesTreeLoadFile";
 import { filesTreeLoadFileMetadata } from "../actions/filesTreeLoadFileMetadata";
 import { initConflictFile } from "../actions/initConflictFile";
+import { childrenAt } from "../actions/listingLimit";
 import { loreLoadRepository } from "../actions/loreLoadRepository";
 import { loreRevisionSync } from "../actions/loreRevisionSync";
+import { fileTreeSelectedPathSelector } from "../selectors/fileTreeSelectedPathSelector";
 import {
   BASE_SUFFIX,
   MINE_SUFFIX,
   THEIRS_SUFFIX,
 } from "../selectors/lastLoadedRepositoryFileTreeSelector";
-import { lastLoadedRepositorySelector } from "../selectors/lastLoadedRepositorySelector";
+import {
+  lastLoadedRepositorySelector,
+  lastLoadedRepositoryStatusFilesSelector,
+} from "../selectors/lastLoadedRepositorySelector";
 import { selectedFileConflictResolvedRowsSelector } from "../selectors/selectedFileConflictResolvedRowsSelector";
 import {
+  discardPreviews,
   filesTreeFileOpenedFromCache,
   invalidateFiles,
   pruneFilesTree,
@@ -82,10 +92,16 @@ const isFailedLoad = (result: unknown): boolean =>
   "error" in result &&
   !(result as { meta?: { aborted?: boolean } }).meta?.aborted;
 
+const firstChange = createSelector(
+  [lastLoadedRepositoryStatusFilesSelector],
+  (files) => files && findFirstStatusFilePath(files, () => true)
+);
+
 // Dispatches tree fetches based on the current URL to compose the required tree of folders and files
 export const filesTreeMiddleware: Middleware = (
   storeApi: MiddlewareAPI<AppDispatch, RootState>
 ) => {
+  const trimPreviews = createPreviewCache();
   // In-flight file content/diff/metadata loads for the selected file. A new
   // navigation aborts them — cancelling their fileDiff/fileHistory invokes —
   // so the newly selected file's reads start immediately instead of queueing
@@ -190,6 +206,34 @@ export const filesTreeMiddleware: Middleware = (
       ? storeApi.getState().router.location
       : undefined;
     next(action);
+
+    if (
+      filesTreeLoadFile.fulfilled.match(action) ||
+      filesTreeForceLoadFile.fulfilled.match(action) ||
+      filesTreeFileOpenedFromCache.match(action)
+    ) {
+      const state = storeApi.getState();
+      const repository = lastLoadedRepositorySelector(state);
+      const hashId = repository?.statusRevision?.revisionLocal;
+      const bucket = hashId && state.filesTree.files[hashId];
+      // Conflict resolution reads multiple related entries together.
+      if (
+        repository &&
+        hashId &&
+        bucket &&
+        !getStatusFilesSummary(repository.statusFiles).hasConflict
+      ) {
+        const path = filesTreeFileOpenedFromCache.match(action)
+          ? action.payload.path
+          : action.meta.arg.path;
+        const paths = trimPreviews(
+          bucket,
+          path,
+          fileTreeSelectedPathSelector(state)
+        );
+        if (paths.length) storeApi.dispatch(discardPreviews({ hashId, paths }));
+      }
+    }
 
     // Fetch metadata in background for conflict file variants. Skip ~base —
     // the common-ancestor revision isn't directly exposed by status, and an
@@ -403,10 +447,7 @@ export const filesTreeMiddleware: Middleware = (
             }
 
             if (submitFlowMatch) {
-              const firstModifiedPath = findFirstStatusFilePath(
-                repository.statusFiles,
-                () => true
-              );
+              const firstModifiedPath = firstChange(state);
               if (firstModifiedPath) {
                 storeApi.dispatch(
                   push(buildSubmitFlowUrl(repository.id, firstModifiedPath))
@@ -420,11 +461,13 @@ export const filesTreeMiddleware: Middleware = (
           const fetchedTreeChunks = state.filesTree.list[hashId];
           // Prefer the conflict status entry over an untracked one for the same
           // path so the variant files get loaded.
-          const matchingStatusFiles =
-            repository?.statusFiles.filter((s) => s.path === path) ?? [];
-          const statusFile =
-            matchingStatusFiles.find((s) => s.flagConflict) ??
-            matchingStatusFiles[0];
+          const summary =
+            repository && getStatusFilesSummary(repository.statusFiles);
+          const first = summary?.byPath[path];
+          const statusFile = first?.flagConflict
+            ? first
+            : (summary?.duplicatesByPath[path]?.find((s) => s.flagConflict) ??
+              first);
 
           if (repository?.repositoryPath && hashId) {
             if (isPointingToFile) {
@@ -697,9 +740,17 @@ export const filesTreeMiddleware: Middleware = (
             // For cached deep navigations also re-list the deepest chunk to keep
             // the current path expanded.
             const deepestChunk = pathChunks[pathChunks.length - 1];
-            const chunksToFetch = fetchedTreeChunks?.length
-              ? Array.from(new Set(["", deepestChunk]))
-              : pathChunks;
+            // The Changes tree can come straight from status, so its selected
+            // file's ancestors might never have been opened in Workspace.
+            const missingAncestors =
+              submitFlowMatch &&
+              pathChunks.length > 2 &&
+              !childrenAt(fetchedTreeChunks, pathChunks[pathChunks.length - 2]);
+            const chunksToFetch = missingAncestors
+              ? []
+              : fetchedTreeChunks?.length
+                ? Array.from(new Set(["", deepestChunk]))
+                : pathChunks;
 
             for (const chunk of chunksToFetch) {
               await storeApi.dispatch(
@@ -718,7 +769,9 @@ export const filesTreeMiddleware: Middleware = (
               await storeApi.dispatch(
                 filesTreeListDirectories({
                   hashId,
-                  paths: [],
+                  paths: missingAncestors
+                    ? pathChunks.map((chunk) => "/" + chunk)
+                    : [],
                   requiredPaths: targetChunks.map((_, i) =>
                     targetChunks.slice(0, i + 1).join("/")
                   ),

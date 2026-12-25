@@ -286,7 +286,8 @@ export const store = configureStore({
       ]),
   devTools: config.reduxDevTools
     ? {
-        maxAge: 1000,
+        // Retained states include old status arrays and evicted file buffers.
+        maxAge: 50,
       }
     : false,
 });

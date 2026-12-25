@@ -46,7 +46,7 @@ vi.mock("virtua", () => ({
     ref,
     keepMounted = [],
   }: {
-    data: readonly T[];
+    data: ArrayLike<T>;
     children: (item: T, index: number) => React.ReactElement;
     ref?: React.Ref<{ scrollToIndex: (index: number) => void }>;
     keepMounted?: readonly number[];
@@ -60,7 +60,7 @@ vi.mock("virtua", () => ({
     }));
     return (
       <>
-        {data.map((item, index) =>
+        {Array.from(data, (item, index) =>
           (index >= start && index < start + virtualizer.window) ||
           keepMounted.includes(index)
             ? children(item, index)

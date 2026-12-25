@@ -8,8 +8,10 @@
 //
 // @vitest-environment jsdom
 
+import { LoreFileAction, LoreNodeType } from "@lore-vcs/sdk/types/enums";
 import { configureStore } from "@reduxjs/toolkit";
 import { loreLoadRepository } from "@renderer/state/actions/loreLoadRepository";
+import { selectStatusTree } from "@renderer/state/selectors/lastLoadedRepositoryChangesFileTreeSelector";
 import alertBannersReducer from "@renderer/state/slices/alertBannersSlice";
 import branchesReducer from "@renderer/state/slices/branchesSlice";
 import filesTreeReducer, {
@@ -132,6 +134,47 @@ describe("SubmitFlowFilesTreeConnected staged-directory load guard", () => {
     __resetSubmitFlowLoadGuardForTests();
     getRepositoryFs.mockClear();
     (window as unknown as { api: unknown }).api = { getRepositoryFs };
+  });
+
+  it("shows bulk additions including empty directories without loading all parents", async () => {
+    const store = makeStore();
+    const files = Array.from({ length: 2100 }, (_, i) => ({
+      ...makeFile("__proto__/item" + i),
+      action: LoreFileAction.ADD,
+    }));
+    files.push({
+      ...makeFile("empty"),
+      type: LoreNodeType.DIRECTORY,
+      action: LoreFileAction.ADD,
+    });
+    store.dispatch(statusRead("rev", "rev", files));
+    const view = mount(store);
+    await act(async () => {});
+    expect(getRepositoryFs).not.toHaveBeenCalled();
+    const root = selectStatusTree(
+      store.getState() as Parameters<typeof selectStatusTree>[0]
+    );
+    const dir = root?.find((node) => node.name === "__proto__");
+    expect(dir?.children).toHaveLength(2100);
+    expect(dir?.children?.[2].name).toBe("item2");
+    expect(root?.find((node) => node.name === "empty")).toMatchObject({
+      children: [],
+      isFetched: true,
+      status: { action: LoreFileAction.ADD },
+    });
+    view.unmount();
+    store.dispatch(
+      statusRead(
+        "rev",
+        "rev",
+        files.map((file, i) => (i ? file : { ...file, flagConflict: true }))
+      )
+    );
+    expect(
+      selectStatusTree(
+        store.getState() as Parameters<typeof selectStatusTree>[0]
+      )
+    ).toBeNull();
   });
 
   // Listings are stored under statusRevision.revisionLocal and the tree reads

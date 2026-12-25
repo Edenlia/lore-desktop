@@ -71,16 +71,20 @@ export function requiredPathOf(
   return chunks.join("/");
 }
 
+const selectChangedDirectories = createSelector(
+  [lastLoadedRepositoryStatusFilesSelector],
+  (files) => collectDirectories(files ?? [])
+);
+
 export const selectUnlistedStagedDirectories = createSelector(
   [
-    lastLoadedRepositoryStatusFilesSelector,
+    selectChangedDirectories,
     (state: RootState) =>
       state.filesTree.list[
         lastLoadedRepositoryRevisionLocalSelector(state) ?? ""
       ],
   ],
-  (statusFiles, bucket): string[] => {
-    const dirs = collectDirectories(statusFiles ?? []);
+  (dirs, bucket): string[] => {
     if (dirs.length === 0) return dirs;
 
     // Null-prototype: keys are user-controlled folder names.

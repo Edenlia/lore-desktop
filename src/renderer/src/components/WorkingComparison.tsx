@@ -9,7 +9,7 @@ import {
   lastLoadedRepositoryServerUrlSelector,
   lastLoadedRepositoryRepositoryPathSelector,
 } from "@renderer/state/selectors/lastLoadedRepositorySelector";
-import { inspectText } from "@renderer/utils/textFormat";
+import { previewSnapshot } from "@renderer/utils/previewText";
 import { useState, useEffect, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -39,7 +39,7 @@ export function WorkingComparison({
   const local = useMemo(
     () =>
       file.content && action !== LoreFileAction.DELETE
-        ? inspectText(file.content)
+        ? previewSnapshot(file.content)
         : null,
     [file.content, action]
   );

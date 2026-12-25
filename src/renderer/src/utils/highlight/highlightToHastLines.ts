@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Epic Games, Inc.
 // SPDX-License-Identifier: MIT
 
+import { LONG_LINE_LIMIT } from "../longLines";
 import { isRegistered, lowlight } from "./lowlight";
 
 import type { Root, RootContent, Element, Text, Properties } from "hast";
@@ -24,6 +25,19 @@ export const MATCH_NEWLINES = /\r\n|\r|\n/;
 // synchronously and backtracks for minutes on large non-code files, freezing the UI.
 export const MAX_HIGHLIGHT_CHARS = 500_000;
 
+// Keep minified JSON as plain text so the preview can window them. Testing
+// line lengths by advancing from newline to newline avoids regex backtracking.
+function hasLongLine(code: string): boolean {
+  if (code.length <= LONG_LINE_LIMIT) return false;
+  let start = 0;
+  for (let i = 0; i < code.length; i++) {
+    const ch = code.charCodeAt(i);
+    if (ch === 10 || ch === 13) start = i + 1;
+    else if (i - start >= LONG_LINE_LIMIT) return true;
+  }
+  return false;
+}
+
 // Highlights content via lowlight, then splits the hast tree by newlines
 export function highlightToHastLines(
   language: string | undefined,
@@ -34,7 +48,8 @@ export function highlightToHastLines(
   }
 
   const root =
-    code.length > MAX_HIGHLIGHT_CHARS
+    code.length > MAX_HIGHLIGHT_CHARS ||
+    (language === "json" && hasLongLine(code))
       ? null
       : isRegistered(language)
         ? lowlight.highlight(language, code)

@@ -3,7 +3,6 @@
 
 import { LoreFileAction } from "@lore-vcs/sdk/types/enums";
 import { createSelector, lruMemoize } from "@reduxjs/toolkit";
-import { decodeWithBom } from "@renderer/utils/decodeWithBom";
 import { applyClassToHastLineRange } from "@renderer/utils/highlight/applyClassToHastLineRange";
 import { computeCharsDiff } from "@renderer/utils/highlight/computeCharsDiff";
 import { filePathToLanguage } from "@renderer/utils/highlight/filePathToLanguage";
@@ -19,7 +18,7 @@ import {
 } from "@renderer/utils/highlight/highlightToHastLines";
 import { lineRangesFromCharDiffs } from "@renderer/utils/highlight/lineRangesFromCharDiffs";
 import { isSupportedImage } from "@renderer/utils/isSupportedImage";
-import config from "@shared/config";
+import { previewText } from "@renderer/utils/previewText";
 
 import { fileTreeSelectedPathSelector } from "./fileTreeSelectedPathSelector";
 import { lastLoadedRepositorySelectedFileStatusSelector } from "./lastLoadedRepositorySelectedFileStatusSelector";
@@ -30,6 +29,9 @@ import type { Change } from "@renderer/utils/highlight/gitDiffParse";
 import type { HighlightLine } from "@renderer/utils/highlight/highlightToHastLines";
 import type { UassetPreview } from "@shared/fs";
 import type { DeleteChange } from "gitdiff-parser";
+
+// Parsed patches and decorated lines can each retain an entire source file.
+const PREVIEW_HISTORY = 4;
 
 // Even if some of these are unused, they are split into separate selectors to better leverage
 // memoization in a "compartmentalized" way, where selectors are recomputed at different rates
@@ -46,7 +48,10 @@ export const selectedFileContentSelector = createSelector(
   ],
   (filesByRev, revision, path) => {
     if (!revision || !path) return null;
-    return filesByRev[revision]?.[path]?.file.content ?? null;
+    // A first load has an empty placeholder, not a real empty file. Wait
+    // for bytes before mounting the comparison and measuring its rows.
+    const entry = filesByRev[revision]?.[path];
+    return entry?.isLoading ? null : (entry?.file.content ?? null);
   }
 );
 
@@ -131,7 +136,7 @@ export const selectedFileTextContentSelector = createSelector(
   (content, isBinary) => {
     if (!content || isBinary) return null;
 
-    return decodeWithBom(content);
+    return previewText(content);
   }
 );
 
@@ -222,7 +227,7 @@ const highlightedLinesSelector = createSelector(
   },
   {
     memoize: lruMemoize,
-    memoizeOptions: { maxSize: config.highlightedFilesCache },
+    memoizeOptions: { maxSize: PREVIEW_HISTORY },
   }
 );
 
@@ -257,7 +262,7 @@ export const parsedDiffSelector = createSelector(
   },
   {
     memoize: lruMemoize,
-    memoizeOptions: { maxSize: config.highlightedFilesCache },
+    memoizeOptions: { maxSize: PREVIEW_HISTORY },
   }
 );
 
@@ -528,7 +533,7 @@ export const fileRowsSelector = createSelector(
   },
   {
     memoize: lruMemoize,
-    memoizeOptions: { maxSize: config.highlightedFilesCache },
+    memoizeOptions: { maxSize: PREVIEW_HISTORY },
   }
 );
 

@@ -28,11 +28,11 @@ vi.mock("virtua", () => ({
     data,
     children,
   }: {
-    data: readonly T[];
+    data: ArrayLike<T>;
     children: (item: T, index: number) => React.ReactElement;
   }) => {
     virtualizer.mounted += 1;
-    return <>{data.map(children)}</>;
+    return <>{Array.from(data, children)}</>;
   },
 }));
 

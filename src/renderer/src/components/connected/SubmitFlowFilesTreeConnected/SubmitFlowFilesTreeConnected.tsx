@@ -5,7 +5,10 @@ import { Checkbox, Link, Text, themeVars, Tooltip } from "@epicgames/eds-react";
 import { filesTreeListStagedDirectories } from "@renderer/state/actions/filesTreeListStagedDirectories";
 import { useAppDispatch, useAppSelector } from "@renderer/state/hooks";
 import { fileTreeSelectedPathSelector } from "@renderer/state/selectors/fileTreeSelectedPathSelector";
-import { lastLoadedRepositoryChangesFileTreeSelector } from "@renderer/state/selectors/lastLoadedRepositoryChangesFileTreeSelector";
+import {
+  lastLoadedRepositoryChangesFileTreeSelector,
+  selectStatusTree,
+} from "@renderer/state/selectors/lastLoadedRepositoryChangesFileTreeSelector";
 import {
   lastLoadedRepositoryIdSelector,
   lastLoadedRepositoryRevisionLocalSelector,
@@ -243,14 +246,21 @@ export const SubmitFlowFilesTreeConnected = ({
   // Observes the tree itself, not just the key: resetFilesTree() on a repo
   // round-trip, the File Browser refilling the bucket with only "/", and
   // folders created between visits all leave revisionLocal matched.
-  const missing = useAppSelector(selectMissingStagedDirectories).join("\n");
+  const missing = useAppSelector((state) =>
+    selectStatusTree(state)
+      ? null
+      : selectMissingStagedDirectories(state).join("\n")
+  );
 
   // revisionLocal, not revision: listings are stored under
   // statusRevision.revisionLocal and the tree reads the same bucket. A local
   // commit or sync advances revisionLocal while revision can stay put, which
   // would leave this key matched and the tree pointed at an empty bucket.
   const loadKey = `${repositoryId ?? ""}:${revisionLocal ?? ""}`;
-  if (loadedKey !== loadKey || settledMissing !== missing) {
+  if (
+    missing !== null &&
+    (loadedKey !== loadKey || settledMissing !== missing)
+  ) {
     inFlightLoad ??= beginLoad(dispatch, loadKey, revisionLocal ?? "");
     throw inFlightLoad;
   }

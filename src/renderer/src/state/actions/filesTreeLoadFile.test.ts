@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Epic Games, Inc.
 // SPDX-License-Identifier: MIT
 
+import { LoreFileAction } from "@lore-vcs/sdk/types/enums";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -14,7 +15,11 @@ vi.mock("@renderer/utils/awaitLoreInvoke", () => ({
   awaitLoreInvoke: (options: unknown) => awaitLoreInvokeMock(options),
 }));
 
-const statusFiles: { path: string; flagConflict?: boolean }[] = [];
+let statusFiles: {
+  path: string;
+  flagConflict?: boolean;
+  action?: LoreFileAction;
+}[] = [];
 vi.mock("../selectors/lastLoadedRepositorySelector", () => ({
   lastLoadedRepositorySelector: () => ({ statusFiles }),
 }));
@@ -40,7 +45,77 @@ describe("filesTreeLoadFile", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     awaitLoreInvokeMock.mockReset();
-    statusFiles.length = 0;
+    statusFiles = [];
+  });
+
+  it("does not request a second copy of a large new file as a patch", async () => {
+    statusFiles.push({ path: "a.txt", action: LoreFileAction.ADD });
+    const bytes = new ArrayBuffer(1024 * 1024);
+    vi.mocked(window.api.loadRepositoryFile).mockResolvedValue({
+      ...file,
+      content: bytes,
+      byteLength: bytes.byteLength,
+    });
+    awaitLoreInvokeMock.mockResolvedValue(undefined);
+    const loaded = await filesTreeLoadFile(arg)(vi.fn(), () => ({}), undefined);
+    expect(filesTreeLoadFile.fulfilled.match(loaded)).toBe(true);
+    expect(awaitLoreInvokeMock).not.toHaveBeenCalled();
+  });
+
+  it("drops a JSON preview superseded between the IPC read and decoding", async () => {
+    const bytes = new ArrayBuffer(1024 * 1024);
+    let resume: () => void = () => {};
+    const idle = vi.fn((callback: () => void) => {
+      resume = callback;
+    });
+    vi.stubGlobal("window", {
+      api: {
+        loadRepositoryFile: vi.fn().mockResolvedValue({
+          ...file,
+          content: bytes,
+          byteLength: bytes.byteLength,
+        }),
+      },
+      requestIdleCallback: idle,
+    });
+    const dispatch = vi.fn();
+    const loading = filesTreeLoadFile({ ...arg, path: "/data.json" })(
+      dispatch,
+      () => ({}),
+      undefined
+    );
+    await vi.waitFor(() => expect(idle).toHaveBeenCalledOnce());
+    loading.abort();
+    resume();
+    const result = await loading;
+    expect(filesTreeLoadFile.rejected.match(result)).toBe(true);
+    expect(idle).toHaveBeenCalledOnce();
+    expect(awaitLoreInvokeMock).not.toHaveBeenCalled();
+    expect(
+      dispatch.mock.calls.some(([action]) =>
+        filesTreeLoadFileContentRead.match(action)
+      )
+    ).toBe(false);
+  });
+
+  it("does not skip the patch when an add also replaces an old path", async () => {
+    statusFiles.push(
+      { path: "data.json", action: LoreFileAction.ADD },
+      { path: "data.json", action: LoreFileAction.DELETE }
+    );
+    const bytes = new ArrayBuffer(128 * 1024);
+    vi.mocked(window.api.loadRepositoryFile).mockResolvedValue({
+      ...file,
+      content: bytes,
+      byteLength: bytes.byteLength,
+    });
+    awaitLoreInvokeMock.mockResolvedValue(undefined);
+    await filesTreeLoadFile({ ...arg, path: "/data.json" })(
+      vi.fn(),
+      () => ({}),
+      undefined
+    );
+    expect(awaitLoreInvokeMock).toHaveBeenCalledOnce();
   });
 
   const startLoad = async () => {
@@ -88,6 +163,7 @@ describe("filesTreeLoadFile", () => {
     loading.abort();
     finishRead();
     await loading;
+    expect(awaitLoreInvokeMock).not.toHaveBeenCalled();
 
     expect(
       dispatch.mock.calls.some(([action]) =>

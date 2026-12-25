@@ -126,7 +126,12 @@ function mergeListing(
         .filter((node) => !seen[node.relativePath]);
       return [...merged, ...tail].slice(0, totalCount);
     }
-    return merged;
+    // Re-listing the same folder on navigation must not invalidate the entire
+    // decorated tree. Object.assign above still records real field changes.
+    return merged.length === current.length &&
+      merged.every((node, i) => node === current[i])
+      ? current
+      : merged;
   }
   const have: Record<string, true> = Object.create(null);
   for (const node of current) have[node.relativePath] = true;
@@ -148,6 +153,13 @@ function applyDirectoryListing(
     const key = listingKey(fetchedPathRaw);
     const loaded = Math.max(offset + payload.length, loadedCount);
     if (totalCount > loaded) {
+      const old = state.pagination[hashId]?.[key];
+      if (
+        old?.loaded === loaded &&
+        old.total === totalCount &&
+        !old.isLoadingMore
+      )
+        return;
       state.pagination[hashId] ??= Object.create(null);
       state.pagination[hashId][key] = {
         total: totalCount,
@@ -287,6 +299,16 @@ const filesTreeSlice = createSlice({
         if (!bucket[path]) continue;
         state.staleFiles[hashId] ??= {};
         state.staleFiles[hashId][path] = true;
+      }
+    },
+    discardPreviews(
+      state,
+      action: PayloadAction<{ hashId: string; paths: string[] }>
+    ) {
+      const { hashId, paths } = action.payload;
+      for (const path of paths) {
+        delete state.files[hashId]?.[path];
+        delete state.staleFiles[hashId]?.[path];
       }
     },
     // Other revisions' file buckets are unreachable and only retain
@@ -481,6 +503,7 @@ export const {
   setFilesTreeFilters,
   setIsLoadingStagedFolders,
   resetFilesTree,
+  discardPreviews,
   invalidateFiles,
   pruneFilesTree,
   setDirectoryListings,

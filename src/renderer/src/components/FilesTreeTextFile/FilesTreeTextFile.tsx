@@ -10,9 +10,10 @@ import {
   lighterGreen,
   lighterRed,
 } from "@renderer/utils/highlight/theme";
+import { blockHeightHint, wrapPreviewRows } from "@renderer/utils/longLines";
 import { BlockResolutionChoice, resolutionLabelKeys } from "@shared/conflicts";
 import { toJsxRuntime } from "hast-util-to-jsx-runtime";
-import { Fragment, memo, useCallback, useEffect } from "react";
+import { Fragment, memo, useCallback, useEffect, useMemo } from "react";
 import { jsx, jsxs } from "react/jsx-runtime";
 import { useTranslation } from "react-i18next";
 import { Virtualizer } from "virtua";
@@ -188,6 +189,15 @@ export const FilesTreeTextFile = memo(
     noWrap,
     maxLineChars,
   }: IFilesTreeTextFileProps) => {
+    // Conflict panes share physical row indices for synchronized scrolling.
+    const rows = useMemo(
+      () => (noWrap || panelSide ? file.rows : wrapPreviewRows(file.rows)),
+      [file.rows, noWrap, panelSide]
+    );
+    const itemSize =
+      rows === file.rows
+        ? FILE_CONTENT_ROW_HEIGHT_SIZE
+        : blockHeightHint(file.rows.length, rows.length);
     const digits = Math.max(2, file.rowsCount.toString().length + 2);
 
     useEffect(() => {
@@ -210,23 +220,24 @@ export const FilesTreeTextFile = memo(
         }}
       >
         <Virtualizer
+          key={itemSize ?? "auto"}
           scrollRef={scrollingRef}
-          data={file.rows}
-          itemSize={FILE_CONTENT_ROW_HEIGHT_SIZE}
+          data={{ length: rows.length }}
+          itemSize={itemSize}
           bufferSize={FILE_CONTENT_OVERSCAN_ROWS * FILE_CONTENT_ROW_HEIGHT_SIZE}
         >
-          {(item, index) => (
+          {(_, index) => (
             <VirtualRow
               key={index}
-              item={item}
+              item={rows[index]}
               prevBlockIdx={
-                index > 0 && !isBlockPaddingRow(file.rows[index - 1])
-                  ? file.rows[index - 1]?.conflictBlockIndex
+                index > 0 && !isBlockPaddingRow(rows[index - 1])
+                  ? rows[index - 1]?.conflictBlockIndex
                   : undefined
               }
               nextBlockIdx={
-                !isBlockPaddingRow(file.rows[index + 1])
-                  ? file.rows[index + 1]?.conflictBlockIndex
+                !isBlockPaddingRow(rows[index + 1])
+                  ? rows[index + 1]?.conflictBlockIndex
                   : undefined
               }
               digits={digits}
@@ -361,7 +372,7 @@ const VirtualRow = memo(
           }}
         >
           <div css={indexStyle}>
-            {!isSpacer && !isDeleted && item.lineNumber}
+            {!isSpacer && !isDeleted && (item.lineNumber || null)}
           </div>
           <span>{rowElement}</span>
         </div>

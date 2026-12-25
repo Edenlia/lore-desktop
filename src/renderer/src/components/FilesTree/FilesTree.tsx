@@ -1235,15 +1235,19 @@ export const FilesTree = ({
           rows.map(renderRow)
         ) : scrollElement ? (
           // Virtualizer reads scrollRef once on mount, so mount it only after the
-          // scroll element exists. data + render function builds only rows in view.
+          // scroll element exists. Pass only the count across the component
+          // boundary: React's development profiler recursively enumerates
+          // all row props, including the children of each directory.
           <Virtualizer
             ref={virtualizerRef}
-            data={rows}
+            data={{ length: rows.length }}
+            itemSize={selectable ? 24 : 22}
+            bufferSize={120}
             keepMounted={keepMounted}
             scrollRef={scrollRef}
             startMargin={startMargin}
           >
-            {renderRow}
+            {(_, index) => renderRow(rows[index], index)}
           </Virtualizer>
         ) : null}
       </div>

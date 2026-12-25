@@ -1,5 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Epic Games, Inc.
+// SPDX-FileCopyrightText: 2026 Edenlia
 // SPDX-License-Identifier: MIT
+
+import path from "node:path";
 
 import { describe, expect, it } from "vitest";
 
@@ -10,7 +13,10 @@ const devRoots = ["/Users/me/demo", "/work/plugins"];
 
 function excludedBy(roots: string[]): (filePath: string) => boolean {
   const excludes = pluginBundleRefreshExcludes(roots);
-  return (filePath: string) => excludes.some((re) => re.test(filePath));
+  return (filePath: string) => {
+    const id = path.resolve(filePath).split(path.sep).join("/");
+    return excludes.some((re) => re.test(id));
+  };
 }
 
 describe("pluginBundleRefreshExcludes", () => {
@@ -51,9 +57,11 @@ describe("pluginBundleRefreshExcludes", () => {
   });
 
   it("excludes an in-root bundle written with Windows separators", () => {
-    expect(excluded("/Users/me/demo\\@acme\\hello\\dist\\renderer.js")).toBe(
-      true
-    );
+    const bundle =
+      path.resolve(devRoots[0]) + "\\@acme\\hello\\dist\\renderer.js";
+    expect(
+      pluginBundleRefreshExcludes(devRoots).some((re) => re.test(bundle))
+    ).toBe(true);
   });
 
   // The renderer entry's split chunks sit a level deeper, in dist/chunks/, and

@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Epic Games, Inc.
+// SPDX-FileCopyrightText: 2026 Edenlia
 // SPDX-License-Identifier: MIT
 
 import {
@@ -325,8 +326,8 @@ describe("isRealPathInsideRoot / reconcileRealPaths / isReconciledPathEqual (roo
     vi.mocked(realpath).mockReset();
   });
 
-  const directory = "/Volumes/SWFS/SHORT~1";
-  const longRootForm = "/Volumes/SWFS/LongRepoName";
+  const directory = path.resolve("/Volumes/SWFS/SHORT~1");
+  const longRootForm = path.resolve("/Volumes/SWFS/LongRepoName");
   const childOriginal = path.join(directory, "file.txt");
 
   function mockDivergentForms() {
@@ -370,7 +371,7 @@ describe("isRealPathInsideRoot / reconcileRealPaths / isReconciledPathEqual (roo
 
   it("still rejects a target that is genuinely outside, even after reconciling", async () => {
     mockDivergentForms();
-    const elsewhere = "/Volumes/SWFS/Elsewhere/file.txt";
+    const elsewhere = path.resolve("/Volumes/SWFS/Elsewhere/file.txt");
 
     expect(
       await isRealPathInsideRoot(directory, longRootForm, elsewhere, elsewhere)
@@ -520,16 +521,18 @@ describe("isPhysicallyInside (identity, not spelling)", () => {
 });
 
 describe("isPathInside", () => {
+  const root = path.resolve("/repo");
+
   it("treats the root itself as inside", () => {
-    expect(isPathInside("/repo", "/repo")).toBe(true);
+    expect(isPathInside(root, root)).toBe(true);
   });
 
   it("treats a child as inside", () => {
-    expect(isPathInside("/repo", "/repo/src/index.ts")).toBe(true);
+    expect(isPathInside(root, path.join(root, "src", "index.ts"))).toBe(true);
   });
 
   it("rejects a sibling with a shared prefix", () => {
-    expect(isPathInside("/repo", "/repo-evil/x")).toBe(false);
+    expect(isPathInside(root, path.resolve("/repo-evil/x"))).toBe(false);
   });
 
   it("does not synthesize a double separator when root is the filesystem root", () => {
@@ -622,12 +625,12 @@ describe("isRealPathInside", () => {
   // plain isPathInside on the two fallback results would misread as an
   // escape. isRealPathInside must reconcile the same way, not just fall back.
   it("recognizes a target as inside when only the root fell back to the portable call", () => {
-    const directory = "/Volumes/SWFS/SHORT~1";
+    const directory = path.resolve("/Volumes/SWFS/SHORT~1");
     const childOriginal = path.join(directory, "file.txt");
     // Native expands the short form for anything it resolves directly
     // (the target), but is made to reject the root itself, as a VFS mount
     // rejecting only some paths would.
-    const childNativeForm = "/Volumes/SWFS/LongRepoName/file.txt";
+    const childNativeForm = path.resolve("/Volumes/SWFS/LongRepoName/file.txt");
 
     vi.mocked(realpathSync.native).mockImplementation((target: unknown) => {
       if (target === directory) {
@@ -654,8 +657,8 @@ describe("isRealPathInsideRootSync (root and child resolved through different me
     vi.mocked(realpathSync).mockReset();
   });
 
-  const directory = "/Volumes/SWFS/SHORT~1";
-  const longRootForm = "/Volumes/SWFS/LongRepoName";
+  const directory = path.resolve("/Volumes/SWFS/SHORT~1");
+  const longRootForm = path.resolve("/Volumes/SWFS/LongRepoName");
   const childOriginal = path.join(directory, "file.txt");
 
   function mockDivergentFormsSync() {
@@ -683,7 +686,7 @@ describe("isRealPathInsideRootSync (root and child resolved through different me
 
   it("still rejects a target that is genuinely outside, even after reconciling", () => {
     mockDivergentFormsSync();
-    const elsewhere = "/Volumes/SWFS/Elsewhere/file.txt";
+    const elsewhere = path.resolve("/Volumes/SWFS/Elsewhere/file.txt");
 
     expect(
       isRealPathInsideRootSync(directory, longRootForm, elsewhere, elsewhere)

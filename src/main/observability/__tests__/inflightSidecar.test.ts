@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Epic Games, Inc.
+// SPDX-FileCopyrightText: 2026 Edenlia
 // SPDX-License-Identifier: MIT
 
-import { join } from "node:path";
+import { join, sep } from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -17,7 +18,7 @@ import { createStuckCommands } from "../stuckCommands";
 import type { SidecarCommand, SidecarFs } from "../inflightSidecar";
 import type { AbandonedCommandRecord, WatchedCommand } from "../types";
 
-const DIR = "/logs/secret-user";
+const DIR = join("/logs", "secret-user");
 const PID = 4242;
 const OWN_FILE = join(DIR, sidecarFileNameFor(PID));
 const ROOT = "/work/secret-repo";
@@ -92,7 +93,7 @@ function memoryFs(initial: Record<string, Entry> = {}) {
     }),
     readdirSync: vi.fn(() =>
       Object.keys(files)
-        .filter((p) => p.startsWith(`${DIR}/`))
+        .filter((p) => p.startsWith(`${DIR}${sep}`))
         .map((p) => ({
           name: p.slice(DIR.length + 1),
           isFile: () => !files[p].symlink && !files[p].fifo,
@@ -466,7 +467,7 @@ describe("in-flight sidecar", () => {
     const temps = mem.fs.openSync.mock.calls.map(([path]) => path);
     expect(temps).toHaveLength(2);
     for (const path of temps) {
-      expect(path).toMatch(/\/inflight-4242\.[0-9a-f]{16}\.tmp$/);
+      expect(path).toMatch(/[\\/]inflight-4242\.[0-9a-f]{16}\.tmp$/);
     }
     expect(temps[0]).not.toBe(temps[1]);
   });
@@ -668,7 +669,7 @@ describe("abandoned commands at the next launch", () => {
 
     const [[from, claimed]] = mem.fs.renameSync.mock.calls;
     expect(from).toBe(dead);
-    expect(claimed).toMatch(/\/inflight-77\.claimed-4242-[0-9a-f]{16}$/);
+    expect(claimed).toMatch(/[\\/]inflight-77\.claimed-4242-[0-9a-f]{16}$/);
     const [[opened, flags]] = mem.fs.openSync.mock.calls;
     expect(opened).toBe(claimed);
     expect(Number(flags) & O_NOFOLLOW).toBe(O_NOFOLLOW);

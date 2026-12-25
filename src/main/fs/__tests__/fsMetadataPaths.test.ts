@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Epic Games, Inc.
+// SPDX-FileCopyrightText: 2026 Edenlia
 // SPDX-License-Identifier: MIT
 
 import {
@@ -214,6 +215,7 @@ describe("generic file IPC and repository metadata", () => {
 });
 
 describe("repository listing depth", () => {
+  // Creating and removing thousands of entries can exceed five seconds on Windows under coverage.
   it("bounds a listing called without options or with a huge limit", async () => {
     const big = path.join(repo, "big");
     mkdirSync(big);
@@ -237,7 +239,7 @@ describe("repository listing depth", () => {
     } finally {
       rmSync(big, { recursive: true, force: true });
     }
-  });
+  }, 20_000);
 
   it("lists one level below the folder however deep the request", async () => {
     const { entries: tree } = (await call(

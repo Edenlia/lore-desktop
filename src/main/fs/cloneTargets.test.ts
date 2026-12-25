@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Epic Games, Inc.
+// SPDX-FileCopyrightText: 2026 Edenlia
 // SPDX-License-Identifier: MIT
 
 import { existsSync, readdirSync } from "fs";
@@ -6,7 +7,7 @@ import { lstat, mkdir, mkdtemp, rm, symlink, writeFile } from "fs/promises";
 import { tmpdir } from "os";
 import { join } from "path";
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   beginCloneAttempt,
@@ -14,6 +15,13 @@ import {
   endCloneAttempt,
   scopedCloneOwner,
 } from "./cloneTargets";
+
+import type * as FsPromises from "fs/promises";
+
+vi.mock("fs/promises", async (importOriginal) => {
+  const fs = await importOriginal<typeof FsPromises>();
+  return { ...fs, lstat: vi.fn(fs.lstat) };
+});
 
 let root: string;
 
@@ -138,30 +146,31 @@ describe("deletePartialCloneTarget", () => {
   });
 
   it("rethrows lstat failures other than a missing target and keeps authority", async () => {
-    // A file in place of a parent dir makes lstat fail with ENOTDIR.
-    const blocker = join(root, "blocker");
-    await writeFile(blocker, "not a dir");
-    const target = join(blocker, "repo");
+    const target = join(root, "repo");
     failedAttempt(target);
+    // Walking through a regular file can yield ENOENT on Windows.
+    const error = Object.assign(new Error("ENOTDIR"), { code: "ENOTDIR" });
+    vi.mocked(lstat).mockRejectedValueOnce(error).mockRejectedValueOnce(error);
 
-    await expect(deletePartialCloneTarget(target, "owner-a")).rejects.toThrow(
-      /ENOTDIR/
+    await expect(deletePartialCloneTarget(target, "owner-a")).rejects.toBe(
+      error
     );
     // Authority survives, so the renderer can retry the cleanup.
-    await expect(deletePartialCloneTarget(target, "owner-a")).rejects.toThrow(
-      /ENOTDIR/
+    await expect(deletePartialCloneTarget(target, "owner-a")).rejects.toBe(
+      error
     );
   });
 
   it("recreates an emptied folder with its original mode", async () => {
     const target = join(root, "mode");
     await mkdir(target, { mode: 0o750 });
+    const originalMode = (await lstat(target)).mode & 0o777;
     failedAttempt(target);
     await writeFile(join(target, "chunk"), "half a download");
 
     await deletePartialCloneTarget(target, "owner-a");
 
-    expect((await lstat(target)).mode & 0o777).toBe(0o750);
+    expect((await lstat(target)).mode & 0o777).toBe(originalMode);
   });
 });
 

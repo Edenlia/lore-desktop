@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Epic Games, Inc.
+// SPDX-FileCopyrightText: 2026 Edenlia
 // SPDX-License-Identifier: MIT
 
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -86,7 +87,9 @@ describe("bundle inputs", () => {
       },
       "/r"
     );
-    expect(files).toEqual(["/r/node_modules/d3/src/index.js"]);
+    expect(files).toEqual([
+      path.resolve("/r/node_modules/d3/src/index.js").split(path.sep).join("/"),
+    ]);
   });
 });
 

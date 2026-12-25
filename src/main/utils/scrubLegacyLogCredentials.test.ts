@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Epic Games, Inc.
+// SPDX-FileCopyrightText: 2026 Edenlia
 // SPDX-License-Identifier: MIT
 
 import {
@@ -36,6 +37,7 @@ vi.mock("node:fs", async (importOriginal) => {
   const real = await importOriginal<typeof NodeFs>();
   return {
     ...real,
+    statSync: vi.fn(real.statSync),
     writeSync: ((...args: Parameters<typeof real.writeSync>) => {
       fsHooks.beforeWrite?.();
       const cap = fsHooks.maxBytesPerWrite;
@@ -274,22 +276,19 @@ describe("scrubLegacyLogCredentials", () => {
   });
 
   it("logs a file it cannot read and retries on the next startup", () => {
-    // stat through a regular file fails with ENOTDIR, a genuine read error.
-    const blocker = join(dir, "blocker");
-    writeFileSync(blocker, "");
-
-    expect(() =>
-      scrubLegacyLogCredentials({
-        mainLogPath: join(blocker, "main.log"),
-        markerPath,
-      })
-    ).not.toThrow();
-
+    // A real non-directory parent can report ENOENT on Windows.
+    const error = Object.assign(new Error("ENOTDIR"), { code: "ENOTDIR" });
+    vi.mocked(statSync).mockImplementationOnce(() => {
+      throw error;
+    });
+    expect(() => scrub()).not.toThrow();
     expect(log.warn).toHaveBeenCalledWith(
-      `Credential scrub of ${join(blocker, "main.log")} failed:`,
-      expect.objectContaining({ code: "ENOTDIR" })
+      `Credential scrub of ${mainLogPath} failed:`,
+      error
     );
     expect(existsSync(markerPath)).toBe(false);
+    scrub();
+    expect(existsSync(markerPath)).toBe(true);
   });
 
   it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(

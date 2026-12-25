@@ -67,6 +67,56 @@ describe("SidebarLayout resize handle", () => {
     Element.prototype.releasePointerCapture = vi.fn();
   });
 
+  it("aligns the header with the outer tree and ignores the nested changes pane", async () => {
+    let notify: (width: number) => void = () => {};
+    const observe = vi.fn();
+    const disconnect = vi.fn();
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe = observe;
+        disconnect = disconnect;
+        constructor(callback: (entries: unknown[]) => void) {
+          notify = (width) =>
+            callback([{ borderBoxSize: [{ inlineSize: width }] }]);
+        }
+      }
+    );
+    try {
+      let view!: ReturnType<typeof render>;
+      await act(async () => {
+        view = render(
+          <div data-repository-layout="" data-testid="repo">
+            <SidebarLayout sidebar="tree">
+              <SidebarLayout nested sidebar="changes">
+                diff
+              </SidebarLayout>
+            </SidebarLayout>
+          </div>
+        );
+      });
+      const layout = screen.getByTestId("repo");
+      await screen.findByText("changes");
+      expect(observe).toHaveBeenCalledTimes(1);
+      expect(observe.mock.calls[0][0]).toBe(screen.getByText("tree"));
+      notify(480);
+      expect(layout.style.getPropertyValue("--repository-sidebar-width")).toBe(
+        "480px"
+      );
+      notify(320);
+      expect(layout.style.getPropertyValue("--repository-sidebar-width")).toBe(
+        "320px"
+      );
+      view.unmount();
+      expect(disconnect).toHaveBeenCalledOnce();
+      expect(layout.style.getPropertyValue("--repository-sidebar-width")).toBe(
+        ""
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("is focusable and exposes separator semantics", async () => {
     const { handle } = await setup();
     expect(handle.tabIndex).toBe(0);

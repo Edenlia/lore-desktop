@@ -9,7 +9,8 @@ import { spacing } from "@renderer/theme/spacing";
 import type { CssProps } from "@renderer/theme/styles";
 
 const containerStyle: CssProps = {
-  margin: spacing(2, 0),
+  minWidth: 0,
+  padding: spacing(2, 3, 2, 2),
 };
 
 const textStyle: CssProps = {
@@ -21,7 +22,13 @@ export const RepositoryNameConnected = () => {
 
   return (
     <div css={containerStyle}>
-      <Text variant="headingLG" css={textStyle}>
+      <Text
+        variant="headingLG"
+        css={textStyle}
+        noWrap
+        overflow="ellipsis"
+        title={repositoryName ?? undefined}
+      >
         {repositoryName}
       </Text>
     </div>

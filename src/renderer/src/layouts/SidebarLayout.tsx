@@ -6,7 +6,7 @@ import { OverridableSlot } from "@renderer/components/plugins/OverridableSlot";
 import { useResizable } from "@renderer/hooks/useResizable";
 import { centeredBoxStyle, resizeHandleStyle } from "@renderer/theme/styles";
 import { initialSettings } from "@renderer/utils/appSettings";
-import { Suspense, use } from "react";
+import { Suspense, use, useLayoutEffect } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { CssProps } from "@renderer/theme/styles";
@@ -74,6 +74,23 @@ export const SidebarLayout = ({
     settingKey: nested ? undefined : "fileBrowserSidebarWidth",
     initialSize: nested ? undefined : appSettings.fileBrowserSidebarWidth,
   });
+
+  useLayoutEffect(() => {
+    const sidebar = sidebarRef.current;
+    const layout = sidebar?.closest<HTMLElement>("[data-repository-layout]");
+    if (nested || !sidebar || !layout) return;
+    // The submit panel has its own resize handle. Only the outer tree anchors the tabs.
+    const observer = new ResizeObserver(([entry]) => {
+      const width = entry.borderBoxSize[0]?.inlineSize;
+      if (width)
+        layout.style.setProperty("--repository-sidebar-width", width + "px");
+    });
+    observer.observe(sidebar, { box: "border-box" });
+    return () => {
+      observer.disconnect();
+      layout.style.removeProperty("--repository-sidebar-width");
+    };
+  }, [sidebarRef, nested]);
 
   return (
     <>

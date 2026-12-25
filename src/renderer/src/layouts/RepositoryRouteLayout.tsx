@@ -50,15 +50,21 @@ const repositoryLayoutWrapperStyle: CssProps = {
 };
 
 const repositoryHeaderStyle: CssProps = {
-  padding: spacing(1, 2),
+  paddingTop: spacing(1),
   borderBottom: `1px solid ${themeVars.color.border.subtle}`,
+};
+
+const repositoryTitleRowStyle: CssProps = {
+  display: "grid",
+  gridTemplateColumns: "var(--repository-sidebar-width, 20%) minmax(0, 1fr)",
+  alignItems: "center",
 };
 
 const buttonsWrapperStyle: CssProps = {
   display: "flex",
   alignItems: "center",
   gap: themeVars.size.dimension[6],
-  margin: spacing(0.5, 0),
+  margin: spacing(0.5, 2),
   justifyContent: "space-between",
 };
 
@@ -148,7 +154,7 @@ export const RepositoryRouteLayout = () => {
 
   return (
     <ValidatedRepoRouteConnected>
-      <div css={repositoryLayoutWrapperStyle}>
+      <div css={repositoryLayoutWrapperStyle} data-repository-layout="">
         <div css={repositoryHeaderStyle}>
           <div css={buttonsWrapperStyle}>
             {/* toolbar.main slot — wrapper outside so contributions stay in one flex child */}
@@ -168,8 +174,18 @@ export const RepositoryRouteLayout = () => {
               </OverridableSlot>
             </div>
           </div>
-          <RepositoryNameConnected />
-          <NavigationTabsConnected />
+          <div css={repositoryTitleRowStyle}>
+            <RepositoryNameConnected />
+            <div
+              css={{
+                minWidth: 0,
+                overflowX: "auto",
+                "& > div": { width: "max-content" },
+              }}
+            >
+              <NavigationTabsConnected />
+            </div>
+          </div>
         </div>
         <PluginPageHost>
           <Outlet />

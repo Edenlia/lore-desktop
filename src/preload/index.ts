@@ -115,6 +115,11 @@ export interface Api {
   openRepositoryItem(path: string): Promise<void>;
   openRepositoryItemWith(path: string): Promise<void>;
   loadRepository(path: string): Promise<boolean>;
+  changeRepositoryEndpoint(
+    root: string,
+    previous: string | null,
+    target: string
+  ): Promise<boolean>;
   unloadRepository(): Promise<void>;
   getTmpFilesPath(path?: string): Promise<string>;
   loadTmpFile(path: string): Promise<FsFile>;
@@ -334,6 +339,13 @@ const api: Api = {
   getRepositoryFs: (level, path, options) =>
     ipcRenderer.invoke(ipcEvent.GET_REPOSITORY_FS, level, path, options),
   loadRepository: (path) => ipcRenderer.invoke(ipcEvent.LOAD_REPOSITORY, path),
+  changeRepositoryEndpoint: (root, previous, target) =>
+    ipcRenderer.invoke(
+      ipcEvent.CHANGE_REPOSITORY_ENDPOINT,
+      root,
+      previous,
+      target
+    ),
   unloadRepository: () => ipcRenderer.invoke(ipcEvent.UNLOAD_REPOSITORY),
   loadRepositoryFile: (path, options) =>
     ipcRenderer.invoke(ipcEvent.LOAD_REPOSITORY_FILE, path, options),

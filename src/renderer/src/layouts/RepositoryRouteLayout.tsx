@@ -7,6 +7,7 @@ import { NavigationTabsConnected } from "@renderer/components/connected/Navigati
 import { PushButtonConnected } from "@renderer/components/connected/PushButtonConnected";
 import { RepositoryBreadcrumbConnected } from "@renderer/components/connected/RepositoryBreadcrumbConnected";
 import { RepositoryNameConnected } from "@renderer/components/connected/RepositoryNameConnected";
+import { RepositorySettingsConnected } from "@renderer/components/connected/RepositorySettingsConnected";
 import { SettingsMenuConnected } from "@renderer/components/connected/SettingsMenuConnected";
 import { SyncButtonConnected } from "@renderer/components/connected/SyncButtonConnected";
 import { ValidatedRepoRouteConnected } from "@renderer/components/connected/ValidatedRepoRouteConnected";
@@ -174,6 +175,7 @@ export const RepositoryRouteLayout = () => {
                 <SyncButtonConnected />
                 <PushButtonConnected />
                 <ViewPillConnected key={repositoryPath} />
+                <RepositorySettingsConnected />
               </OverridableSlot>
             </div>
             {/* toolbar.right slot — wrapper outside so contributions stay in one flex child */}

@@ -126,6 +126,7 @@ import {
   registerLoreFileScheme,
 } from "./protocol/protocol";
 import { rendererWebPreferences } from "./rendererWebPreferences";
+import { changeEndpoint } from "./repositoryEndpoint";
 import {
   admitCommandLineRepository,
   createRepositoryOpenHandlers,
@@ -764,6 +765,43 @@ app
       } as RuntimeSettings;
     });
 
+    let changingEndpoint = false;
+    ipcMain.handle(
+      ipcEvent.CHANGE_REPOSITORY_ENDPOINT,
+      async (event, root: string, previous: string | null, target: string) => {
+        const active = () =>
+          isValidRepositoryPath &&
+          root === repositoryPath &&
+          event.sender === mainWindow.webContents &&
+          event.senderFrame === mainWindow.webContents.mainFrame;
+        if (changingEndpoint || !active())
+          throw new Error("Inactive workspace");
+        changingEndpoint = true;
+        try {
+          return await changeEndpoint(root, previous, target, async (url) => {
+            if (!active()) return false;
+            const result = await dialog.showMessageBox(mainWindow, {
+              type: "question",
+              buttons: ["Cancel", "Change server"],
+              defaultId: 0,
+              cancelId: 0,
+              message: "Change the server for this workspace?",
+              detail: [
+                root,
+                "",
+                "Current: " + (previous ?? "Local only"),
+                "New: " + url,
+                "",
+                "Future sync and push operations will use this server.",
+              ].join("\n"),
+            });
+            return result.response === 1 && active();
+          });
+        } finally {
+          changingEndpoint = false;
+        }
+      }
+    );
     ipcMain.handle(ipcEvent.UNLOAD_REPOSITORY, () => {
       unloadRepository();
     });

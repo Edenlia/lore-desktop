@@ -88,6 +88,9 @@ vi.mock("@renderer/components/connected/RepositoryNameConnected", () => ({
 vi.mock("@renderer/components/connected/SyncButtonConnected", () => ({
   SyncButtonConnected: () => null,
 }));
+vi.mock("@renderer/components/connected/RepositorySettingsConnected", () => ({
+  RepositorySettingsConnected: () => null,
+}));
 vi.mock("@renderer/components/connected/SettingsMenuConnected", () => ({
   SettingsMenuConnected: () => null,
 }));

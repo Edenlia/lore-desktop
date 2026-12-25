@@ -1018,7 +1018,7 @@ describe("browser login on an expired token", () => {
 
     expect(result.meta.requestStatus).toBe("fulfilled");
     expect(result.payload).toMatchObject({
-      serverUrl: "lore.example.com",
+      serverUrl: "lores://lore.example.com",
       defaultBranch: "branch-id-trunk",
       defaultBranchName: "trunk",
     });
@@ -2672,6 +2672,30 @@ describe("defaultBranch / defaultBranchName", () => {
       undefined
     );
   };
+
+  it.each([null, "lores://old.example.com"])(
+    "refreshes metadata after migration from %s",
+    async (serverUrl) => {
+      const result = await load({
+        existing: {
+          id: "repo-id",
+          repositoryPath: REPO_PATH,
+          isLocalOnly: !serverUrl,
+          isAuthless: true,
+          serverUrl,
+          defaultBranchName: "main",
+          currentUser: { id: "old", name: "Old" },
+        },
+      });
+      expect(result.payload).toMatchObject({
+        serverUrl: "lores://lore.example.com",
+        isLocalOnly: false,
+        isAuthless: false,
+        currentUser: null,
+        defaultBranchName: "trunk",
+      });
+    }
+  );
 
   it("reads the real default branch from REPOSITORY_DATA on first load", async () => {
     const result = await load({});

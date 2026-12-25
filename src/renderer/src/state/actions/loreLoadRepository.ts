@@ -164,19 +164,17 @@ export async function readRepositoryConfig(
 // Anything else — a port on localhost, another host — has a server, so it takes
 // the auth path and is authless only if that server reports no auth endpoint
 // (see interpretAuthEvents). False on any other failure, for the same reason.
-async function readLocalOnlyFromConfig(
+async function configuredServer(
   repositoryPath: string,
   operation?: OperationHandle
-): Promise<boolean | undefined> {
+): Promise<string | null | undefined> {
   try {
-    const remoteUrl = await readRepositoryConfig(
-      repositoryPath,
-      "remote_url",
-      operation
-    );
-    return !remoteUrl?.trim() || isLocalOnlyRemoteUrl(remoteUrl);
+    const url = (
+      await readRepositoryConfig(repositoryPath, "remote_url", operation)
+    )?.trim();
+    return !url || isLocalOnlyRemoteUrl(url) ? null : url;
   } catch (err) {
-    return isNoRemoteError(err) ? true : undefined;
+    return isNoRemoteError(err) ? null : undefined;
   }
 }
 
@@ -184,7 +182,7 @@ export async function detectLocalOnlyFromConfig(
   repositoryPath: string,
   operation?: OperationHandle
 ): Promise<boolean> {
-  return (await readLocalOnlyFromConfig(repositoryPath, operation)) ?? false;
+  return (await configuredServer(repositoryPath, operation)) === null;
 }
 
 // null only for a confirmed absent file (whole repository in view).
@@ -251,11 +249,6 @@ interface RepoClaim {
   operation?: OperationHandle;
 }
 const latestRepoClaim: Record<string, RepoClaim> = Object.create(null);
-
-// Repositories whose remote presence this session's detector confirmed, so a
-// persisted false (possibly saved by an older, wrong detector) is rechecked
-// once per session rather than on every refresh.
-const remoteConfirmedThisSession: Record<string, true> = Object.create(null);
 
 // Monotonic ordering token, assigned before any await so delayed
 // normalization can't reorder claims. A reauth re-dispatch passes its
@@ -492,8 +485,7 @@ export const loreLoadRepository = createAsyncThunk<
     // Read status from local data only. Such a read never reaches the server,
     // so it cannot detect a signed-out session; never use it for an open.
     localStatus?: boolean;
-    // Set when creating a local-only (offline, no remote) repo. Persisted so
-    // subsequent loads keep treating it as local-only.
+    // A creation hint for this load only. Reopening reads the live config.
     localOnly?: boolean;
     // False = refresh the list entry without making the repo active (skip
     // lastLoadedRepositoryHash, FS watcher switch, conflict banner). Used by import.
@@ -646,43 +638,35 @@ export const loreLoadRepository = createAsyncThunk<
         }
       }
 
-      // Seed isAuthless from the persisted entry; forced checks below
-      // overwrite it so remote changes are re-evaluated.
-      const initialState = thunkAPI.getState() as RootState;
-      const persistedEntry =
-        initialState.repositories.list[hashRepositoryPath(repositoryPath)];
-      let isAuthless = persistedEntry?.isAuthless === true;
-
-      // A persisted true is reused; a persisted false is re-detected because
-      // older builds saved false for repositories with no remote.
-      let isLocalOnly: boolean;
-      if (localOnly !== undefined) {
-        isLocalOnly = localOnly;
-      } else if (persistedEntry?.isLocalOnly) {
-        isLocalOnly = true;
-      } else if (persistedEntry && remoteConfirmedThisSession[repositoryKey]) {
-        isLocalOnly = false;
-      } else {
-        const detected = await readLocalOnlyFromConfig(
-          repositoryPath,
-          operation
-        );
-        isLocalOnly = detected ?? false;
-        // An inconclusive read (undefined) stays retryable.
-        if (detected === false)
-          remoteConfirmedThisSession[repositoryKey] = true;
-        // Before any auth call: a browser sign-in can't be undone.
-        if (isSupersededLoad()) {
-          markSuperseded();
-          return thunkAPI.rejectWithValue("superseded");
-        }
-        if (thunkAPI.signal.aborted) throw createAbortError();
+      const persistedEntry = (thunkAPI.getState() as RootState).repositories
+        .list[repositoryKey];
+      // A workspace can be rebound by the CLI while Desktop is closed. Keep
+      // an inconclusive read distinct from an explicitly absent remote.
+      const configured =
+        localOnly === true
+          ? null
+          : localOnly === false
+            ? undefined
+            : await configuredServer(repositoryPath, operation);
+      if (localOnly === undefined && isSupersededLoad()) {
+        markSuperseded();
+        return thunkAPI.rejectWithValue("superseded");
       }
-
-      // Local-only repos have no auth endpoint; skip the auth call entirely.
-      if (isLocalOnly) {
-        isAuthless = true;
-      }
+      if (thunkAPI.signal.aborted) throw createAbortError();
+      const isLocalOnly =
+        localOnly ??
+        (configured === undefined
+          ? (persistedEntry?.isLocalOnly ?? false)
+          : configured === null);
+      const changedServer =
+        !!persistedEntry &&
+        ((persistedEntry.isLocalOnly !== undefined &&
+          persistedEntry.isLocalOnly !== isLocalOnly) ||
+          (configured !== undefined &&
+            persistedEntry.serverUrl !== undefined &&
+            configured !== persistedEntry.serverUrl));
+      let isAuthless =
+        isLocalOnly || (!changedServer && !!persistedEntry?.isAuthless);
 
       let identityFromAuth: AuthIdentity | undefined;
       // A login may have switched accounts, so the persisted identity is stale.
@@ -791,32 +775,34 @@ export const loreLoadRepository = createAsyncThunk<
       }
 
       const state = thunkAPI.getState() as RootState;
-      const existing =
-        state.repositories.list[hashRepositoryPath(repositoryPath)];
+      const existing = changedServer
+        ? undefined
+        : state.repositories.list[repositoryKey];
 
       // Carry forward fileCount so the slice's full-entry overwrite doesn't
       // drop it and the count middleware can skip the recount on next load.
-      const fileCount: number | undefined = existing?.fileCount;
+      const fileCount: number | undefined =
+        state.repositories.list[repositoryKey]?.fileCount;
 
-      // serverUrl is static — only fetch on first load. Skip local-only repos:
-      // their remote is a placeholder, so repositoryInfo would try to dial it.
+      // Never dial the placeholder endpoint of a local-only repository.
       // Names are opaque; no org is extracted, so orgName stays null.
       const orgName: string | null = null;
-      let serverUrl: string | null = existing?.serverUrl ?? null;
+      let serverUrl: string | null = isLocalOnly
+        ? null
+        : (configured ?? existing?.serverUrl ?? null);
       // Creator user id; resolved to a username later for Personal grouping.
       let creator: string | undefined = existing?.creator;
       // The repo's own name, preferred over the folder basename so the Local list
       // matches the Remote list (a clone's folder drops the prefix).
       let repositoryFullName: string | undefined;
-      // Default branch: same "read once, carry forward" rule as serverUrl,
+      // Default branch: reuse only for the same server,
       // except the read retries on every load until it succeeds once — a repo
       // known before this field existed, or a failed first repositoryInfo call,
       // must not stay on the "main" fallback forever.
       let defaultBranch: string | undefined = existing?.defaultBranch;
       let defaultBranchName: string | undefined = existing?.defaultBranchName;
 
-      // First load only; assigns serverUrl/creator/repositoryFullName/
-      // defaultBranch/defaultBranchName above.
+      // A new server must resolve its own branch and creator metadata.
       let earlyReadsAbort = new AbortController();
       const fetchRepositoryInfo = async (): Promise<void> => {
         // Local-only repos have no server to ask (repositoryInfo would dial the
@@ -854,7 +840,7 @@ export const loreLoadRepository = createAsyncThunk<
             const repoData = (repositoryDataEvent as LoreRepositoryDataEvent)
               .data;
             creator = String(repoData.creator) || undefined;
-            serverUrl = repoData.remoteUrl || null;
+            serverUrl = configured ?? (repoData.remoteUrl || null);
             repositoryFullName = String(repoData.name) || undefined;
             defaultBranch = String(repoData.defaultBranch) || undefined;
             defaultBranchName = String(repoData.defaultBranchName) || undefined;
@@ -920,7 +906,7 @@ export const loreLoadRepository = createAsyncThunk<
         }
       };
 
-      // Static like serverUrl, so read once. A failed read stays unset and is
+      // Read once per local workspace. A failed read stays unset and is
       // retried next load; until then authors fall back to "You".
       const fetchLocalIdentity = async (): Promise<string | undefined> => {
         if (!isLocalOnly) return undefined;
@@ -1295,7 +1281,7 @@ export const loreLoadRepository = createAsyncThunk<
         currentUser: resolveLoadedCurrentUser(
           isLocalOnly,
           identity,
-          reauthenticated
+          reauthenticated || changedServer
         ),
       };
     } catch (err) {

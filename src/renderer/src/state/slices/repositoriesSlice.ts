@@ -711,8 +711,15 @@ const repositoriesSlice = createSlice({
           // stop buffering the watcher before reconciliation actually settles.
           reconcilingCount: previous?.reconcilingCount,
           // creatorUsername is resolved separately; carry it across reloads.
-          creator: action.payload.creator ?? previous?.creator,
-          creatorUsername: previous?.creatorUsername,
+          creator:
+            action.payload.creator ??
+            (previous?.serverUrl === action.payload.serverUrl
+              ? previous?.creator
+              : undefined),
+          creatorUsername:
+            previous?.serverUrl === action.payload.serverUrl
+              ? previous?.creatorUsername
+              : undefined,
           // undefined: the load didn't look the identity up, or the lookup
           // failed, so keep the stored one. null: it looked and found nobody
           // (signed out, local-only), so the stored account must not linger.
@@ -726,7 +733,8 @@ const repositoriesSlice = createSlice({
           // A lookup in flight belongs to the repository it was issued for; a
           // different repository now at this path must not inherit it.
           currentUserRequestId:
-            previous?.id === action.payload.id
+            previous?.id === action.payload.id &&
+            previous?.serverUrl === action.payload.serverUrl
               ? previous?.currentUserRequestId
               : undefined,
         };
@@ -744,6 +752,12 @@ const repositoriesSlice = createSlice({
         // as a different user must replace the persisted one.
         if (action.payload.currentUserOrgName) {
           state.currentUserOrgName = action.payload.currentUserOrgName;
+        } else if (
+          action.meta.arg.activate !== false &&
+          previous &&
+          previous.serverUrl !== action.payload.serverUrl
+        ) {
+          state.currentUserOrgName = null;
         }
       }
     );

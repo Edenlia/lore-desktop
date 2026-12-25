@@ -131,18 +131,21 @@ export const getServerLabel = (
   servers: RemoteServer[],
   isLocalOnly?: boolean
 ): string => {
-  if (isLocalOnly) return "Personal";
-  if (!serverUrl) return "Local";
+  if (isLocalOnly) return "Local only";
+  if (!serverUrl) return "Unknown";
   try {
-    const hostname = new URL(serverUrl).hostname;
+    const endpoint = new URL(serverUrl);
     return (
       servers.find((s) => {
         try {
-          return new URL(s.url).hostname === hostname;
+          const other = new URL(s.url);
+          return (
+            other.protocol === endpoint.protocol && other.host === endpoint.host
+          );
         } catch {
-          return s.url === hostname;
+          return s.url === endpoint.host;
         }
-      })?.name ?? "Other"
+      })?.name ?? endpoint.host
     );
   } catch {
     return "Other";

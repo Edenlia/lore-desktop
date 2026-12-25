@@ -28,6 +28,7 @@ export enum ipcEvent {
   REPOSITORY_METADATA_MISSING = "repository:metadata-missing",
   OPEN_LOGS = "repository:logs",
   LOAD_REPOSITORY = "repository:load",
+  CHANGE_REPOSITORY_ENDPOINT = "repository:change-endpoint",
   UNLOAD_REPOSITORY = "repository:unload",
   CHECK_REPOSITORY_EXISTS = "repository:check-exists",
   // Open folder and Delete take a repository key, never a path: main resolves

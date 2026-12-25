@@ -11,24 +11,31 @@ const servers: RemoteServer[] = [
 ];
 
 describe("getServerLabel", () => {
+  it("distinguishes servers sharing a host", () => {
+    expect(
+      getServerLabel("lores://nas:41337", [
+        { name: "Other", url: "lores://nas:41338" },
+      ])
+    ).toBe("nas:41337");
+  });
   it("returns the matching server name by hostname", () => {
     expect(getServerLabel("https://prod.example.com/org/repo", servers)).toBe(
       "Prod"
     );
   });
 
-  it("returns 'Other' for a remote repo with no matching server", () => {
+  it("returns the address for a remote repo with no matching server", () => {
     expect(getServerLabel("https://unknown.example.com", servers)).toBe(
-      "Other"
+      "unknown.example.com"
     );
   });
-  it("returns 'Local' when there is no server url (legacy local repo)", () => {
-    expect(getServerLabel(null, servers)).toBe("Local");
+  it("returns 'Unknown' when there is no server url (legacy local repo)", () => {
+    expect(getServerLabel(null, servers)).toBe("Unknown");
   });
-  it("returns 'Personal' for a local-only repo, regardless of server url", () => {
-    expect(getServerLabel(null, servers, true)).toBe("Personal");
+  it("returns 'Local only' for a local-only repo, regardless of server url", () => {
+    expect(getServerLabel(null, servers, true)).toBe("Local only");
     expect(getServerLabel("https://prod.example.com", servers, true)).toBe(
-      "Personal"
+      "Local only"
     );
   });
 });

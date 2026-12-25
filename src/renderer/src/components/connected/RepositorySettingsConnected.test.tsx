@@ -58,18 +58,40 @@ beforeEach(() => {
 });
 async function open() {
   render(<RepositorySettingsConnected />);
-  fireEvent.click(screen.getByLabelText("repoSettings.title"));
+  fireEvent.click(screen.getByLabelText("repoSettings.connection"));
+  fireEvent.click(await screen.findByText("repoSettings.title"));
   const input = await screen.findByRole("textbox");
+  expect(screen.getByRole("heading").textContent).toContain(
+    "repoSettings.title / Sample"
+  );
   fireEvent.change(input, { target: { value: "lores://nas:41337" } });
   return screen.getByText("repoSettings.change");
 }
 describe("Repository settings", () => {
+  it("renders a clickable host without a second gear and shows progress then failure", async () => {
+    let fail!: () => void;
+    const pending = new Promise((_, reject) => {
+      fail = () => reject(new Error("offline"));
+    });
+    dispatch.mockReturnValue({ unwrap: () => pending });
+    render(<RepositorySettingsConnected />);
+    const trigger = screen.getByLabelText("repoSettings.connection");
+    expect(trigger.textContent).toBe("old");
+    expect(screen.queryByLabelText("repoSettings.title")).toBeNull();
+    expect(dispatch).not.toHaveBeenCalled();
+    fireEvent.click(trigger);
+    fireEvent.click(await screen.findByText("repoSettings.check"));
+    expect(screen.getByLabelText("repoSettings.inProgress")).toBeTruthy();
+    fail();
+    expect(await screen.findByLabelText("repoSettings.problem")).toBeTruthy();
+  });
   it("checks the active server without loading status", async () => {
     render(<RepositorySettingsConnected />);
     dispatch.mockReturnValue({ unwrap: async () => [{ id: repo.id }] });
     fireEvent.click(screen.getByLabelText("repoSettings.connection"));
     fireEvent.click(await screen.findByText("repoSettings.check"));
     expect(await screen.findByText("repoSettings.verified")).toBeTruthy();
+    expect(screen.getByLabelText("repoSettings.connected")).toBeTruthy();
     expect(dispatch).toHaveBeenCalledExactlyOnceWith({
       serverUrl: repo.serverUrl,
     });

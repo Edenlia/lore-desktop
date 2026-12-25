@@ -551,6 +551,10 @@
   "legal.error": "Failed to load document.",
 
   "repositories.title": "Repositories",
+  "repoSettings.connected": "Connected",
+  "repoSettings.problem": "Connection or access problem",
+  "repoSettings.unchecked": "Connection not checked",
+  "repoSettings.inProgress": "Checking connection…",
   "repoSettings.title": "Repository settings",
   "repoSettings.connection": "Connection",
   "repoSettings.access": "Account & access",

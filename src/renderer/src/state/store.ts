@@ -79,6 +79,7 @@ import performanceSettingsReducer from "./slices/performanceSettingsSlice";
 import pluginContributionsReducer from "./slices/pluginContributionsSlice";
 import pluginsScreenReducer from "./slices/pluginsScreenSlice";
 import repositoriesReducer from "./slices/repositoriesSlice";
+import { repositoryConnectionReducer } from "./slices/repositoryConnection";
 import repositoryViewModalReducer from "./slices/repositoryViewModalSlice";
 import repositoryViewReducer from "./slices/repositoryViewSlice";
 import revisionsReducer from "./slices/revisionsSlice";
@@ -108,6 +109,7 @@ const combinedReducer = combineReducers({
   router: routerReducer,
   orgs: orgsReducer,
   repositories: repositoriesReducer,
+  repositoryConnection: repositoryConnectionReducer,
   repositoryView: repositoryViewReducer,
   repositoryViewModal: repositoryViewModalReducer,
   pendingViewApply: pendingViewApplyReducer,

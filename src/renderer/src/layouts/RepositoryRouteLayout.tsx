@@ -175,12 +175,12 @@ export const RepositoryRouteLayout = () => {
                 <SyncButtonConnected />
                 <PushButtonConnected />
                 <ViewPillConnected key={repositoryPath} />
-                <RepositorySettingsConnected />
               </OverridableSlot>
             </div>
             {/* toolbar.right slot — wrapper outside so contributions stay in one flex child */}
             <div css={rightButtonsStyle}>
               <OverridableSlot tag="toolbar.right">
+                <RepositorySettingsConnected />
                 <SettingsMenuConnected />
               </OverridableSlot>
             </div>

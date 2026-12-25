@@ -2,12 +2,12 @@
 // SPDX-FileCopyrightText: 2026 Edenlia
 // SPDX-License-Identifier: MIT
 
+import { keyframes } from "@emotion/react";
 import {
   Button,
-  CogIcon,
+  Text,
   EDSProvider,
   highDensityThemeClass,
-  IconButton,
   Modal,
   ModalHeader,
   ModalContent,
@@ -24,8 +24,8 @@ import {
   useAppStore,
 } from "@renderer/state/hooks";
 import { lastLoadedRepositorySelector } from "@renderer/state/selectors/lastLoadedRepositorySelector";
-import { selectRemoteServers } from "@renderer/state/selectors/remoteServersSelector";
 import { repositoryWriteInFlightSelector } from "@renderer/state/selectors/repositoryWriteInFlightSelector";
+import { spacing } from "@renderer/theme/spacing";
 import { repositoryEndpoint } from "@shared/repositoryEndpoint";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -64,13 +64,19 @@ const details = (state: RootState) => {
   };
 };
 const tabs = ["connection", "access", "workspace"] as const;
+const spin = keyframes({ to: { transform: "rotate(360deg)" } });
 const row = {
   display: "flex",
-  gap: 8,
+  gap: spacing(2),
   alignItems: "center",
   flexWrap: "wrap" as const,
 };
-const stack = { display: "grid", gap: 14, minWidth: 0, alignContent: "start" };
+const stack = {
+  display: "grid",
+  gap: spacing(3),
+  minWidth: 0,
+  alignContent: "start",
+};
 export function RepositorySettingsConnected() {
   const repo = useAppSelector(details, shallowEqual);
   return repo ? (
@@ -84,7 +90,12 @@ function Settings({ repo }: { repo: NonNullable<ReturnType<typeof details>> }) {
   const { t } = useTranslation();
   const dispatch = useAppDispatch();
   const store = useAppStore();
-  const servers = useAppSelector(selectRemoteServers);
+  const evidence = useAppSelector((state) => state.repositoryConnection);
+  const [manual, setManual] = useState<{
+    evidence: typeof evidence;
+    result: "connected" | "problem" | "inProgress";
+  }>();
+
   const blocked = useAppSelector(busySelector);
   const [panel, setPanel] = useState<"quick" | "settings" | "view" | null>(
     null
@@ -98,9 +109,18 @@ function Settings({ repo }: { repo: NonNullable<ReturnType<typeof details>> }) {
   const safeUrl = url && repositoryEndpoint(url);
   const label = local
     ? t("repoSettings.local")
-    : (servers.find((s) => s.url === url)?.name ??
-      safeUrl?.replace(/^\w+:\/\//, "") ??
-      t("repoSettings.unknown"));
+    : safeUrl
+      ? new URL(safeUrl).host
+      : t("repoSettings.unknown");
+  const signal =
+    manual && (manual.result === "inProgress" || manual.evidence === evidence)
+      ? manual.result
+      : evidence?.path === path && evidence.url === url
+        ? evidence.request
+          ? "inProgress"
+          : (evidence.result ?? "unchecked")
+        : "unchecked";
+  const description = local ? label : t("repoSettings." + signal);
   const account = local
     ? repo.localIdentity
     : (repo.currentUser?.name ??
@@ -133,16 +153,23 @@ function Settings({ repo }: { repo: NonNullable<ReturnType<typeof details>> }) {
     if (busy) return;
     setBusy(true);
     setMessage(t("repoSettings.checking"));
+    const record = (result: "connected" | "problem" | "inProgress") => {
+      if (!change)
+        setManual({ result, evidence: store.getState().repositoryConnection });
+    };
+    record("inProgress");
     let saved = false;
     try {
       const entries = await dispatch(
         loreRepositoryList({ serverUrl: server })
       ).unwrap();
       if (!entries.some((e) => e.id === repo.id)) {
+        record("problem");
         setMessage(t("repoSettings.mismatch"));
         return;
       }
       if (!change) {
+        record("connected");
         setMessage(t("repoSettings.verified"));
         return;
       }
@@ -158,19 +185,23 @@ function Settings({ repo }: { repo: NonNullable<ReturnType<typeof details>> }) {
       if (active()) await refresh();
       setMessage(t("repoSettings.reopen"));
     } catch {
+      record("problem");
       setMessage(t(saved ? "repoSettings.reopen" : "repoSettings.failed"));
     } finally {
       setBusy(false);
     }
   };
   const field = (name: string, value?: string | null) => (
-    <div css={{ minWidth: 0, display: "grid", gap: 3 }}>
-      <span css={{ color: themeVars.color.foreground.secondary, fontSize: 12 }}>
+    <div css={{ minWidth: 0, display: "grid", gap: spacing(1) }}>
+      <Text variant="uiSM" color="secondary">
         {name}
-      </span>
-      <span css={{ userSelect: "text", overflowWrap: "anywhere" }}>
+      </Text>
+      <Text
+        variant="uiMD"
+        css={{ userSelect: "text", overflowWrap: "anywhere" }}
+      >
         {value || t("repoSettings.unknown")}
-      </span>
+      </Text>
     </div>
   );
   const info = (
@@ -201,9 +232,14 @@ function Settings({ repo }: { repo: NonNullable<ReturnType<typeof details>> }) {
     </>
   );
   const status = message ? (
-    <div role="status" css={{ overflowWrap: "anywhere", lineHeight: 1.5 }}>
+    <Text
+      variant="uiSM"
+      color="secondary"
+      role="status"
+      css={{ overflowWrap: "anywhere" }}
+    >
       {message}
-    </div>
+    </Text>
   ) : null;
   return (
     <>
@@ -214,29 +250,80 @@ function Settings({ repo }: { repo: NonNullable<ReturnType<typeof details>> }) {
         }
         verticalOffset={4}
         wrapperCss={{ display: "flex", minWidth: 0 }}
+        rootCss={{ left: "auto", right: 0 }}
         trigger={
-          <Button
-            size="sm"
-            variant="ghost"
+          <button
+            type="button"
             aria-label={t("repoSettings.connection")}
-            title={safeUrl ?? label}
+            aria-expanded={panel === "quick"}
+            title={local ? label : label + " · " + description}
+            css={{
+              appearance: "none",
+              background: "transparent",
+              color: themeVars.color.foreground.secondary,
+              border: 0,
+              borderRadius: 6,
+              cursor: "pointer",
+              display: "inline-flex",
+              gap: spacing(2),
+              alignItems: "center",
+              padding: spacing(2),
+              minWidth: 0,
+              ":hover, &[aria-expanded=true]": {
+                background: themeVars.color.background.fill.transparent.hover,
+                color: themeVars.color.foreground.primary,
+              },
+            }}
           >
-            <span
+            {!local && (
+              <span
+                role="img"
+                aria-label={description}
+                data-connection={signal}
+                css={{
+                  display: "inline-block",
+                  flexShrink: 0,
+                  width: 8,
+                  height: 8,
+                  borderRadius: "50%",
+                  boxSizing: "border-box",
+                  background:
+                    signal === "connected"
+                      ? themeVars.color.foreground.success
+                      : signal === "problem"
+                        ? themeVars.color.foreground.critical
+                        : themeVars.color.foreground.secondary,
+                  ...(signal === "inProgress" && {
+                    width: 11,
+                    height: 11,
+                    background: "transparent",
+                    border: "2px solid currentColor",
+                    borderRightColor: "transparent",
+                    animation: `${spin} 0.8s linear infinite`,
+                  }),
+                }}
+              />
+            )}
+            <Text
+              as="span"
+              variant="uiSM"
+              noWrap
+              overflow="ellipsis"
               css={{
-                display: "block",
-                maxWidth: 135,
-                overflow: "hidden",
-                textOverflow: "ellipsis",
-                whiteSpace: "nowrap",
+                color: "inherit",
+                fontVariantNumeric: "tabular-nums",
+                maxWidth: "min(24vw, 260px)",
               }}
             >
-              {label} ▾
-            </span>
-          </Button>
+              {label}
+            </Text>
+          </button>
         }
       >
-        <div css={{ ...stack, width: 290 }}>
-          <strong>{repo.repositoryName}</strong>
+        <div css={{ ...stack, width: 280 }}>
+          <Text variant="uiMDBold" noWrap overflow="ellipsis">
+            {repo.repositoryName}
+          </Text>
           {info}
           {status}
           <Button size="sm" onClick={open}>
@@ -244,14 +331,6 @@ function Settings({ repo }: { repo: NonNullable<ReturnType<typeof details>> }) {
           </Button>
         </div>
       </Popover>
-      <IconButton
-        icon={<CogIcon />}
-        size="sm"
-        variant="ghost"
-        aria-label={t("repoSettings.title")}
-        title={t("repoSettings.title")}
-        onClick={open}
-      />
       {panel === "settings" && (
         <EDSProvider themeClass={highDensityThemeClass}>
           <Modal
@@ -263,7 +342,24 @@ function Settings({ repo }: { repo: NonNullable<ReturnType<typeof details>> }) {
             }}
           >
             <ModalHeader
-              eyebrow={t("repoSettings.title") + "  /  " + repo.repositoryName}
+              title={
+                <Text
+                  as="span"
+                  variant="headingMD"
+                  css={{ textTransform: "none", letterSpacing: "normal" }}
+                >
+                  {t("repoSettings.title")}
+                  <span
+                    css={{
+                      color: themeVars.color.foreground.secondary,
+                      fontWeight: 400,
+                    }}
+                  >
+                    {" "}
+                    / {repo.repositoryName}
+                  </span>
+                </Text>
+              }
               closeLabel={t("repoSettings.close")}
               close={() => {
                 if (!busy) setPanel(null);
@@ -273,36 +369,53 @@ function Settings({ repo }: { repo: NonNullable<ReturnType<typeof details>> }) {
               <div
                 css={{
                   display: "grid",
-                  gridTemplateColumns: "155px minmax(0,1fr)",
-                  gap: 22,
+                  gridTemplateColumns: "168px minmax(0,1fr)",
+                  gap: spacing(5),
                   minHeight: 330,
-                  paddingBottom: 18,
+                  paddingBottom: spacing(4),
                 }}
               >
                 <div
                   css={{
                     ...stack,
-                    gap: 6,
+                    gap: spacing(1),
                     borderRight: "1px solid " + themeVars.color.border.subtle,
-                    paddingRight: 14,
+                    paddingRight: spacing(3),
                   }}
                 >
                   {tabs.map((key) => (
-                    <Button
+                    <button
+                      type="button"
                       key={key}
-                      size="sm"
-                      variant={tab === key ? "solid" : "ghost"}
                       aria-pressed={tab === key}
                       onClick={() => setTab(key)}
+                      css={{
+                        border: 0,
+                        borderRadius: 6,
+                        background:
+                          tab === key
+                            ? themeVars.color.background.fill.subtle.hover
+                            : "transparent",
+                        cursor: "pointer",
+                        textAlign: "left",
+                        padding: spacing(2, 3),
+                        ":hover": {
+                          background:
+                            themeVars.color.background.fill.subtle.hover,
+                        },
+                      }}
                     >
-                      {t("repoSettings." + key)}
-                    </Button>
+                      <Text
+                        variant={tab === key ? "uiMDBold" : "uiMD"}
+                        color={tab === key ? "primary" : "secondary"}
+                      >
+                        {t("repoSettings." + key)}
+                      </Text>
+                    </button>
                   ))}
                 </div>
-                <div css={stack}>
-                  <strong css={{ fontSize: 16 }}>
-                    {t("repoSettings." + tab)}
-                  </strong>
+                <div css={{ ...stack, gap: spacing(4) }}>
+                  <Text variant="uiMDBold">{t("repoSettings." + tab)}</Text>
                   {tab === "connection" && (
                     <>
                       {info}
@@ -310,7 +423,7 @@ function Settings({ repo }: { repo: NonNullable<ReturnType<typeof details>> }) {
                         css={{
                           borderTop:
                             "1px solid " + themeVars.color.border.subtle,
-                          paddingTop: 14,
+                          paddingTop: spacing(4),
                         }}
                       >
                         <TextField

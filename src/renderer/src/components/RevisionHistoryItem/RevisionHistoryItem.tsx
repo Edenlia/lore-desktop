@@ -253,6 +253,23 @@ const descriptionScrollStyle: CssProps = {
   maxWidth: "100%",
 };
 
+export function RevisionDescription({ message }: { message: string }) {
+  return (
+    <div
+      css={[markdownContentStyle, descriptionScrollStyle]}
+      data-testid="revision-description"
+    >
+      <ReactMarkdown
+        remarkPlugins={remarkPlugins}
+        components={markdownComponents}
+        urlTransform={descriptionUrlTransform}
+      >
+        {message}
+      </ReactMarkdown>
+    </div>
+  );
+}
+
 export interface RevisionHistoryItemProps {
   revision: LoreRevisionHistoryEntryEventData;
   metadata: RevisionHistoryMetadataResolved;
@@ -330,7 +347,7 @@ export const RevisionHistoryItem = memo(
 
       // The branch-point row is static: never expandable/selectable.
       const canExpand = !isBranchPoint;
-      const isExpanded = isSelected && canExpand;
+      const isExpanded = isSelected && canExpand && details !== null;
       const showBottomRadius = isLast && !isExpanded;
 
       let iconWrapperCss: CssProps;
@@ -383,6 +400,10 @@ export const RevisionHistoryItem = memo(
               borderBottomLeftRadius: showBottomRadius ? spacing(3) : 0,
               borderBottomRightRadius: showBottomRadius ? spacing(3) : 0,
               cursor: canExpand ? "pointer" : "default",
+              boxShadow:
+                isSelected && details === null
+                  ? "inset 3px 0 currentColor"
+                  : undefined,
             }}
             onClick={() => onClick(revision)}
             onMouseEnter={() => {
@@ -391,7 +412,7 @@ export const RevisionHistoryItem = memo(
           >
             <div css={revisionItemChevronStyle}>
               {canExpand ? (
-                isSelected ? (
+                isExpanded ? (
                   <ChevronDownIcon size={16} />
                 ) : (
                   <ChevronRightIcon size={16} />
@@ -499,18 +520,7 @@ export const RevisionHistoryItem = memo(
                 }}
               >
                 {metadata.message && (
-                  <div
-                    css={[markdownContentStyle, descriptionScrollStyle]}
-                    data-testid="revision-description"
-                  >
-                    <ReactMarkdown
-                      remarkPlugins={remarkPlugins}
-                      components={markdownComponents}
-                      urlTransform={descriptionUrlTransform}
-                    >
-                      {metadata.message}
-                    </ReactMarkdown>
-                  </div>
+                  <RevisionDescription message={metadata.message} />
                 )}
                 {details}
               </div>

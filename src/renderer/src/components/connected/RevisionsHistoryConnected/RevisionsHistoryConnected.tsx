@@ -4,6 +4,7 @@
 
 import { ProgressIndicator, Text } from "@epicgames/eds-react";
 import { RevisionHistoryItem } from "@renderer/components/RevisionHistoryItem";
+import { HistoryPanel } from "@renderer/components/RevisionHistoryItem/HistoryPanel";
 import { RevisionDetails } from "@renderer/components/RevisionHistoryItem/RevisionDetails";
 import {
   REVISION_COLUMNS_NARROW,
@@ -44,6 +45,7 @@ import { spacing } from "@renderer/theme/spacing";
 import { createInFlightDeduper } from "@renderer/utils/inFlightDeduper";
 import { cancelReads } from "@renderer/utils/loreReadCancellation";
 import {
+  useContext,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -51,6 +53,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { Virtualizer } from "virtua";
 
@@ -441,20 +444,67 @@ export const RevisionsHistoryConnected = ({
     }
   }, [isLoadingMore, loadMoreIfNearBottom]);
 
+  const historyPanel = useContext(HistoryPanel);
+  const usePanel = Boolean(historyPanel);
   const onRevisionClick = useCallback(
     (revision: LoreRevisionHistoryEntryEventData) => {
       setSelectedRevision((old) =>
-        old === revision.revision ? null : revision.revision
+        !usePanel && old === revision.revision ? null : revision.revision
       );
     },
-    []
+    [usePanel]
   );
+
+  const query = historyPanel?.query;
+  const visible = useMemo(
+    () =>
+      query
+        ? revisions.filter(({ metadata, revision, revisionNumber }) =>
+            [
+              metadata.title,
+              metadata.message,
+              metadata["created-by-username"],
+              metadata["merged-by-username"],
+              metadata["committed-by-username"],
+              revision,
+              revisionNumber,
+            ]
+              .join(" ")
+              .toLowerCase()
+              .includes(query)
+          )
+        : revisions,
+    [query, revisions]
+  );
+  const chosen = visible.find((item) => item.revision === selectedRevision);
+  const selected =
+    historyPanel && !isSwitchingBranch
+      ? (chosen ??
+        visible.find(
+          (item) =>
+            filtered ||
+            !selectedRevisionsBranchId ||
+            item.metadata.branch === selectedRevisionsBranchId
+        ))
+      : undefined;
 
   // No-op: the branch-point row is not expandable/selectable.
   const onBranchPointClick = useCallback(() => {}, []);
 
   return (
     <RowCommitContext.Provider value={onRowCommit}>
+      {historyPanel?.panel &&
+        selected &&
+        createPortal(
+          <RevisionDetails
+            revision={selected}
+            filePath={
+              fileRevisions?.find((row) => row.revision === selected.revision)
+                ?.path
+            }
+          />,
+          historyPanel.panel
+        )}
       <div css={revisionsHistoryWrapperStyle}>
         <div css={revisionItemRowStyle}>
           <div />
@@ -507,15 +557,18 @@ export const RevisionsHistoryConnected = ({
                 itemSize={REVISIONS_LIST_ROW_SIZE}
                 item={RowCommitItem}
               >
-                {revisions.map((item, index) => {
+                {visible.map((item, index) => {
                   const isFirst = index === 0;
-                  const isLast = index === revisions.length - 1;
-                  const isSelected = selectedRevision === item.revision;
+                  const isLast = index === visible.length - 1;
+                  const isSelected =
+                    (selected?.revision ?? selectedRevision) === item.revision;
                   const isCurrent = item.revision === currentRevision;
 
+                  const originalIndex = query ? revisions.indexOf(item) : index;
                   const isNewerThanCurrent =
                     (!filtered && currentRevisionIndex === -1) ||
-                    (currentRevisionIndex > 0 && index < currentRevisionIndex);
+                    (currentRevisionIndex > 0 &&
+                      originalIndex < currentRevisionIndex);
 
                   // onlyBranch includes the fork revision, which is on the parent
                   // branch; render it as the static "branched from" row.
@@ -532,12 +585,14 @@ export const RevisionsHistoryConnected = ({
                       isLast={isLast}
                       isSelected={isSelected}
                       details={
-                        isSelected && (
-                          <RevisionDetails
-                            revision={item}
-                            filePath={fileRevisions?.[index]?.path}
-                          />
-                        )
+                        historyPanel
+                          ? null
+                          : isSelected && (
+                              <RevisionDetails
+                                revision={item}
+                                filePath={fileRevisions?.[index]?.path}
+                              />
+                            )
                       }
                       isCurrent={isCurrent}
                       isNewerThanCurrent={isNewerThanCurrent}

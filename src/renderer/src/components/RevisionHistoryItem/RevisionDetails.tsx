@@ -1,10 +1,11 @@
 // SPDX-FileCopyrightText: 2026 Edenlia
 // SPDX-License-Identifier: MIT
 
-import { themeVars } from "@epicgames/eds-react";
+import { Button, themeVars } from "@epicgames/eds-react";
 import { LoreFileAction } from "@lore-vcs/sdk/types/enums";
 import {
   listRevisionChanges,
+  revisionSides,
   loadRevisionPatch,
 } from "@renderer/state/actions/revisionChanges";
 import { useAppSelector } from "@renderer/state/hooks";
@@ -14,15 +15,20 @@ import {
   lastLoadedRepositoryServerUrlSelector,
 } from "@renderer/state/selectors/lastLoadedRepositorySelector";
 import { spacing } from "@renderer/theme/spacing";
+import { getFormattedDate } from "@renderer/utils/getFormattedDate";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Virtualizer } from "virtua";
+
+import { RevisionDescription } from "./RevisionHistoryItem";
+import { SplitComparison } from "../SplitComparison";
 
 import type { LoreRevisionHistoryEntryEventData } from "@lore-vcs/sdk/types/events";
 import type {
   ChangedFile,
   RevisionComparison,
 } from "@renderer/state/actions/revisionChanges";
+import type { RevisionHistoryMetadataResolved } from "@renderer/state/selectors/lastLoadedRepositoryRevisionsSelector";
 import type { VirtualizerHandle } from "virtua";
 
 const labels = {
@@ -42,10 +48,20 @@ function Patch({
   file: ChangedFile;
 }) {
   const { t } = useTranslation();
+  const [sides, setSides] = useState<string[]>();
   const [lines, setLines] = useState<string[] | null>();
   useEffect(() => {
     const controller = new AbortController();
-    loadRevisionPatch(request, file, controller.signal)
+    revisionSides(request, file, controller.signal)
+      .catch(() => null)
+      .then(async (result) => {
+        controller.signal.throwIfAborted();
+        if (result?.length) {
+          setSides(result);
+          return "";
+        }
+        return loadRevisionPatch(request, file, controller.signal);
+      })
       .then((value) => {
         if (!controller.signal.aborted)
           setLines(value ? value.split(/\r?\n/) : []);
@@ -55,6 +71,14 @@ function Patch({
       });
     return () => controller.abort();
   }, [request, file]);
+  if (sides)
+    return (
+      <SplitComparison
+        lines={sides}
+        left={request.parent?.slice(0, 9) || t("compare.base")}
+        right={request.revision.slice(0, 9)}
+      />
+    );
   if (lines === undefined)
     return <span role="status">{t("revisions.loadingChanges")}</span>;
   if (lines === null)
@@ -65,7 +89,7 @@ function Patch({
       css={{
         margin: 0,
         overflow: "auto",
-        maxHeight: "36vh",
+        height: "100%",
         lineHeight: "22px",
         userSelect: "text",
       }}
@@ -111,7 +135,7 @@ function Changes({
 }) {
   const { t } = useTranslation();
   const [files, setFiles] = useState<ChangedFile[] | null>();
-  const [choice, setSelected] = useState<ChangedFile>();
+  const [choice, setSelected] = useState<ChangedFile | null>();
   useEffect(() => {
     const controller = new AbortController();
     listRevisionChanges(request, controller.signal)
@@ -146,7 +170,7 @@ function Changes({
         <div
           css={{
             display: "grid",
-            gridTemplateColumns: "minmax(180px,32%) minmax(0,1fr)",
+            gridTemplateColumns: "minmax(0,1fr)",
             background: neutral[100],
             borderRadius: 8,
             marginTop: spacing(1),
@@ -154,7 +178,7 @@ function Changes({
           }}
         >
           <div
-            css={{ maxHeight: "38vh", overflow: "auto", padding: spacing(1) }}
+            css={{ maxHeight: "53vh", overflow: "auto", padding: spacing(1) }}
           >
             <Virtualizer ref={fileList} data={files}>
               {(file) => (
@@ -202,21 +226,49 @@ function Changes({
               )}
             </Virtualizer>
           </div>
-          <div
-            css={{
-              minHeight: 132,
-              maxHeight: "38vh",
-              overflow: "auto",
-              borderLeft: "1px solid " + neutral[300],
-              padding: spacing(1),
-            }}
-          >
-            {selected ? (
-              <Patch key={selected.path} request={request} file={selected} />
-            ) : (
-              t("revisions.chooseFile")
-            )}
-          </div>
+          {choice && selected && (
+            <div
+              css={{
+                position: "absolute",
+                gridColumn: "1 / 2",
+                inset: 0,
+                background: neutral[100],
+                display: "flex",
+                flexDirection: "column",
+                zIndex: 2,
+              }}
+            >
+              <div
+                css={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 12,
+                  padding: 8,
+                  borderBottom: "1px solid " + neutral[300],
+                }}
+              >
+                <Button variant="ghost" onClick={() => setSelected(null)}>
+                  ← {t("history.back")}
+                </Button>
+                <span
+                  title={selected.path}
+                  css={{
+                    flex: 1,
+                    minWidth: 0,
+                    overflow: "hidden",
+                    whiteSpace: "nowrap",
+                    textOverflow: "ellipsis",
+                    userSelect: "text",
+                  }}
+                >
+                  {selected.path}
+                </span>
+              </div>
+              <div css={{ flex: 1, minHeight: 0, overflow: "auto" }}>
+                <Patch key={selected.path} request={request} file={selected} />
+              </div>
+            </div>
+          )}
         </div>
       )}
     </section>
@@ -228,7 +280,9 @@ export function RevisionDetails({
   filePath,
 }: {
   filePath?: string;
-  revision: LoreRevisionHistoryEntryEventData;
+  revision: LoreRevisionHistoryEntryEventData & {
+    metadata: RevisionHistoryMetadataResolved;
+  };
 }) {
   const repositoryPath = useAppSelector(
     lastLoadedRepositoryRepositoryPathSelector
@@ -253,6 +307,44 @@ export function RevisionDetails({
   );
   if (!repositoryPath || !repository) return null;
   return (
-    <Changes filePath={filePath} key={repository + hash} request={request} />
+    <>
+      <header
+        css={{
+          display: "grid",
+          gap: 8,
+          paddingBottom: 14,
+          overflowWrap: "anywhere",
+          userSelect: "text",
+          borderBottom: "1px solid " + neutral[300],
+        }}
+      >
+        <code title={hash} css={{ color: foreground.accent }}>
+          #{revision.revisionNumber} · {hash.slice(0, 12)}
+        </code>
+        <span>{getFormattedDate(revision.metadata.timestamp)}</span>
+        <strong css={{ fontSize: 15 }}>{revision.metadata.title}</strong>
+        <span>
+          {revision.metadata["merged-by-username"] ||
+            revision.metadata["created-by-username"] ||
+            revision.metadata["committed-by-username"] ||
+            revision.metadata["created-by"]}
+        </span>
+        {revision.metadata.message && (
+          <div
+            css={{
+              maxHeight: "20vh",
+              overflow: "auto",
+            }}
+          >
+            <RevisionDescription message={revision.metadata.message} />
+          </div>
+        )}
+      </header>
+      <Changes
+        filePath={filePath}
+        key={JSON.stringify([repository, hash, filePath])}
+        request={request}
+      />
+    </>
   );
 }

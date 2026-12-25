@@ -9,7 +9,7 @@
 
 import { cancelReads } from "@renderer/utils/loreReadCancellation";
 import { render } from "@testing-library/react";
-import { useEffect } from "react";
+import { StrictMode, useEffect } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { repositoryRouteExited } from "../../state/actions/repositoryRouteExited";
@@ -119,72 +119,99 @@ beforeEach(() => {
 });
 
 describe("RepositoryRouteLayout", () => {
-  it("cancels the repository's in-flight reads on close", () => {
+  it("keeps the session and its scan alive through effect replay", async () => {
+    store.scanCommandId = "scan-active";
+    const { unmount } = render(
+      <StrictMode>
+        <RepositoryRouteLayout />
+      </StrictMode>
+    );
+    await Promise.resolve();
+
+    expect(dispatch).not.toHaveBeenCalledWith(repositoryRouteExited());
+    expect(unloadRepository).not.toHaveBeenCalled();
+    expect(cancelReads).not.toHaveBeenCalled();
+    expect(loreCancel).not.toHaveBeenCalled();
+
+    unmount();
+    await Promise.resolve();
+    expect(unloadRepository).toHaveBeenCalledTimes(1);
+    expect(loreCancel).toHaveBeenCalledExactlyOnceWith("scan-active");
+  });
+
+  it("cancels the repository's in-flight reads on close", async () => {
     const { unmount } = render(<RepositoryRouteLayout />);
 
     expect(cancelReads).not.toHaveBeenCalled();
 
     unmount();
+    await Promise.resolve();
 
     expect(vi.mocked(cancelReads).mock.calls.map(([domain]) => domain)).toEqual(
       ["branchList", "revisionHistory"]
     );
   });
 
-  it("dispatches repositoryRouteExited on close", () => {
+  it("dispatches repositoryRouteExited on close", async () => {
     const { unmount } = render(<RepositoryRouteLayout />);
     expect(dispatch).not.toHaveBeenCalledWith(repositoryRouteExited());
 
     unmount();
+    await Promise.resolve();
 
     expect(dispatch).toHaveBeenCalledWith(repositoryRouteExited());
   });
 
-  it("defers the unload while a write is in flight", () => {
+  it("defers the unload while a write is in flight", async () => {
     store.writeInFlight = true;
     const { unmount } = render(<RepositoryRouteLayout />);
     unmount();
+    await Promise.resolve();
 
     expect(dispatch).toHaveBeenCalledWith(repositoryRouteExited());
     expect(unloadRepository).not.toHaveBeenCalled();
   });
 
-  it("still unloads the repository on close", () => {
+  it("still unloads the repository on close", async () => {
     const { unmount } = render(<RepositoryRouteLayout />);
     unmount();
+    await Promise.resolve();
 
     expect(unloadRepository).toHaveBeenCalledTimes(1);
   });
 
   // A scan runs for minutes on a large repo and holds the status queue key the
   // whole time, so the next repository would queue behind the one being left.
-  it("cancels an in-flight scan on close", () => {
+  it("cancels an in-flight scan on close", async () => {
     store.scanCommandId = "scan-1";
     const { unmount } = render(<RepositoryRouteLayout />);
 
     expect(loreCancel).not.toHaveBeenCalled();
 
     unmount();
+    await Promise.resolve();
 
     expect(loreCancel).toHaveBeenCalledExactlyOnceWith("scan-1");
   });
 
-  it("cancels nothing when no scan is in flight", () => {
+  it("cancels nothing when no scan is in flight", async () => {
     const { unmount } = render(<RepositoryRouteLayout />);
     unmount();
+    await Promise.resolve();
 
     expect(loreCancel).not.toHaveBeenCalled();
   });
 
   // The id is read through a ref: a scan that started after mount must still be
   // cancellable, and one that settled before unmount must not be re-cancelled.
-  it("cancels the scan in flight at unmount, not at mount", () => {
+  it("cancels the scan in flight at unmount, not at mount", async () => {
     store.scanCommandId = undefined;
     const { unmount, rerender } = render(<RepositoryRouteLayout />);
 
     store.scanCommandId = "scan-2";
     rerender(<RepositoryRouteLayout />);
     unmount();
+    await Promise.resolve();
 
     expect(loreCancel).toHaveBeenCalledExactlyOnceWith("scan-2");
   });

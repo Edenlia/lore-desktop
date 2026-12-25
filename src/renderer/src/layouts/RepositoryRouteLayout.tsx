@@ -34,6 +34,7 @@ import { cancelReads } from "@renderer/utils/loreReadCancellation";
 import { markMarkdownImageRepositoryClosed } from "@renderer/utils/markdownImageGeneration";
 import {
   clearSkippedCheckDirty,
+  getRepositoryRouteMountCount,
   hasSkippedCheckDirty,
   markRepositoryRouteActive,
   markRepositoryRouteExited,
@@ -105,7 +106,8 @@ export const RepositoryRouteLayout = () => {
   useEffect(() => {
     cancelDeferredUnload();
     markRepositoryRouteActive();
-    return () => {
+    const mount = getRepositoryRouteMountCount();
+    const closeRepository = () => {
       markRepositoryRouteExited();
       dispatch(repositoryRouteExited());
       // Closing the repository supersedes its in-flight reads — nothing is left
@@ -131,6 +133,13 @@ export const RepositoryRouteLayout = () => {
           repositoryWriteInFlightSelector(store.getState()),
         subscribe: store.subscribe,
         unload: () => void window.api.unloadRepository(),
+      });
+    };
+    // Fast Refresh and Strict Mode replay cleanup and setup in one turn.
+    // A false exit also disables watcher refreshes until the next real load.
+    return () => {
+      queueMicrotask(() => {
+        if (mount === getRepositoryRouteMountCount()) closeRepository();
       });
     };
   }, [dispatch, store]);

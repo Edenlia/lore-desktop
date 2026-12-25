@@ -38,6 +38,7 @@ export type FilesTreePagination = Record<
 export const folderOpenStateKey = (node: FsNode) => `/${node.relativePath}/`;
 
 interface FlattenOptions {
+  flat?: boolean;
   showOutOfView: boolean;
   isOpen: (node: FsNode) => boolean;
   pagination?: FilesTreePagination;
@@ -47,7 +48,7 @@ interface FlattenOptions {
 // placeholder row; an open folder not yet fetched gets no rows below it.
 export function flattenFilesTree(
   tree: readonly FsNode[],
-  { showOutOfView, isOpen, pagination }: FlattenOptions
+  { showOutOfView, isOpen, pagination, flat }: FlattenOptions
 ): FilesTreeRow[] {
   const rows: FilesTreeRow[] = [];
 
@@ -66,7 +67,7 @@ export function flattenFilesTree(
 
   const visit = (visible: readonly FsNode[], level: number) => {
     for (const node of visible) {
-      const isExpandable = isExpandableNode(node);
+      const isExpandable = !flat && isExpandableNode(node);
       const open = isExpandable && isOpen(node);
       rows.push({
         kind: "node",

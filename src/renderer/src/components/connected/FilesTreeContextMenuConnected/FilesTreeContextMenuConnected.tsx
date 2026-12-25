@@ -52,6 +52,7 @@ import {
 } from "@renderer/theme/styles";
 import { createIsPathExcluded } from "@renderer/utils/createIsPathExcluded";
 import { isIgnoreRuleFile } from "@renderer/utils/isIgnoreRuleFile";
+import { readStagingLocks } from "@renderer/utils/stagingLocks";
 import { getChangedPathSets } from "@renderer/utils/statusFilesSummary";
 import {
   toRepositoryFullPath,
@@ -157,14 +158,18 @@ export const FilesTreeContextMenuConnected = () => {
       stagedOnly: boolean
     ): string[] => {
       if (!repositoryPath || !relativePath) return [];
+      const locked = readStagingLocks(repositoryPath);
       if (!isDirectory) {
-        return [toRepositoryFullPath(repositoryPath, relativePath)];
+        return locked.has(relativePath)
+          ? []
+          : [toRepositoryFullPath(repositoryPath, relativePath)];
       }
 
       const prefix = `${relativePath}/`;
       const paths: string[] = [];
       const include = (path: string): boolean =>
-        !stagedOnly || (statusFileIndexes?.stagedPathsSet.has(path) ?? false);
+        !locked.has(path) &&
+        (!stagedOnly || (statusFileIndexes?.stagedPathsSet.has(path) ?? false));
 
       // A deleted directory carries a status entry of its own, with or without
       // listed descendants, and it stages and unstages separately from them.

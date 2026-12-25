@@ -1,11 +1,6 @@
 // SPDX-FileCopyrightText: 2026 Epic Games, Inc.
 // SPDX-License-Identifier: MIT
 
-// revisionCommit takes no paths: it commits whatever the SDK has staged, and on
-// success optimisticStaging is wiped. A checkbox toggled mid-commit therefore
-// never reaches the commit and then vanishes, so staging is locked while
-// isCommitting. FilesTree's own test covers the row checkbox's DOM state.
-//
 // @vitest-environment jsdom
 
 import { configureStore } from "@reduxjs/toolkit";
@@ -17,42 +12,27 @@ import repositoriesReducer from "@renderer/state/slices/repositoriesSlice";
 import revisionsReducer from "@renderer/state/slices/revisionsSlice";
 import submitFlowReducer from "@renderer/state/slices/submitFlowSlice";
 import i18n from "@renderer/utils/i18n";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { act } from "react";
 import { Provider } from "react-redux";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { UnknownAction } from "@reduxjs/toolkit";
 import type { SliceRepository } from "@renderer/state/slices/repositoriesSlice";
-import type { FsNode } from "@shared/fs";
 
-const capturedTree: Array<Record<string, unknown>> = [];
-const capturedCheckbox: Array<Record<string, unknown>> = [];
-
-vi.mock("../../../FilesTree", () => ({
-  FilesTree: (props: Record<string, unknown>) => {
-    capturedTree.push(props);
-    return null;
-  },
+vi.mock("virtua", () => ({
+  Virtualizer: ({
+    data,
+    children,
+  }: {
+    data: ArrayLike<unknown>;
+    children: (item: unknown, i: number) => React.ReactElement;
+  }) => <>{Array.from(data, children)}</>,
 }));
-
-vi.mock("../../FilesTreeContextMenuConnected", () => ({
-  FilesTreeContextMenuConnected: () => null,
-}));
-
-vi.mock("@epicgames/eds-react", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  Checkbox: (props: Record<string, unknown>) => {
-    capturedCheckbox.push(props);
-    return (
-      <input
-        type="checkbox"
-        aria-label="stage-all"
-        disabled={props.disabled as boolean}
-        readOnly
-      />
-    );
-  },
+vi.mock("../../../plugins/OverridableSlot", () => ({
+  OverridableSlot: ({ children }: { children: React.ReactNode }) => (
+    <>{children}</>
+  ),
 }));
 
 const { SubmitFlowFilesTreeConnected, __resetSubmitFlowLoadGuardForTests } =
@@ -107,20 +87,6 @@ const statusRead = (statusFiles: SliceRepository["statusFiles"]) =>
     { path: REPO_PATH }
   );
 
-const fileNode: FsNode = {
-  name: "a.ts",
-  relativePath: "src/a.ts",
-  fullPath: `${REPO_PATH}/src/a.ts`,
-  type: "file",
-};
-
-const dirNode: FsNode = {
-  name: "src",
-  relativePath: "src",
-  fullPath: `${REPO_PATH}/src`,
-  type: "directory",
-};
-
 let recorded: UnknownAction[] = [];
 
 const makeStore = () =>
@@ -156,33 +122,19 @@ async function mountLoaded() {
   return store;
 }
 
-const lastTree = () => capturedTree[capturedTree.length - 1];
-const lastStageAll = () => capturedCheckbox[capturedCheckbox.length - 1];
+const upper = () =>
+  within(screen.getByRole("region", { name: i18n.t("submit.groups.changes") }));
+const lower = () =>
+  within(screen.getByRole("region", { name: i18n.t("submit.groups.pending") }));
+const row = (name: string) => upper().getByRole("treeitem", { name });
+const stage = () =>
+  upper().getByRole("button", { name: i18n.t("submit.stage.all") });
+const moves = () =>
+  recorded.filter((a) => a.type === "submitFlow/setOptimisticStagingBulk");
 
-const stagingDispatches = () =>
-  recorded.filter(
-    (a) =>
-      a.type === "submitFlow/setOptimisticStaging" ||
-      a.type === "submitFlow/setOptimisticStagingBulk"
-  );
-
-function toggleEverything() {
-  const onSelectedClick = lastTree().onSelectedClick as (
-    node: FsNode,
-    selected: boolean
-  ) => void;
-  const onStageAll = lastStageAll().onChange as (selected: boolean) => void;
-  act(() => {
-    onSelectedClick(fileNode, true);
-    onSelectedClick(dirNode, true);
-    onStageAll(true);
-  });
-}
-
-describe("SubmitFlowFilesTreeConnected commit lock", () => {
+describe("Changes staging panes", () => {
   beforeAll(() => {
-    // jsdom lacks ResizeObserver, which Radix (EDS Tooltip) calls on open.
-    if (typeof globalThis.ResizeObserver === "undefined") {
+    if (!globalThis.ResizeObserver) {
       globalThis.ResizeObserver = class {
         observe = vi.fn();
         unobserve = vi.fn();
@@ -190,134 +142,139 @@ describe("SubmitFlowFilesTreeConnected commit lock", () => {
       } as unknown as typeof ResizeObserver;
     }
   });
-
   beforeEach(() => {
     __resetSubmitFlowLoadGuardForTests();
-    capturedTree.length = 0;
-    capturedCheckbox.length = 0;
     recorded = [];
+    localStorage.clear();
     (window as unknown as { api: unknown }).api = {
-      getRepositoryFs: vi.fn(() =>
-        Promise.resolve({ entries: [], totalCount: 0 })
-      ),
+      getRepositoryFs: vi.fn(async (_depth: number, path: string) => {
+        const names = path.endsWith("src")
+          ? ["src/a.ts", "src/b.ts", "src/c.ts", "src/conflict.ts"]
+          : ["src"];
+        return {
+          entries: names.map((relativePath) => ({
+            name: relativePath.split("/").pop(),
+            relativePath,
+            fullPath: REPO_PATH + "/" + relativePath,
+            type: relativePath === "src" ? "directory" : "file",
+          })),
+          totalCount: names.length,
+        };
+      }),
     };
   });
 
-  it("disables the row and Stage-all checkboxes while committing", async () => {
+  it("replaces checkboxes with a single bulk action and supports moving back", async () => {
     const store = await mountLoaded();
-    act(() => {
-      store.dispatch(loreRevisionCommit.pending("commit", COMMIT_ARGS));
-    });
-
-    expect(lastTree().selectionDisabled).toBe(true);
-    expect(lastStageAll().disabled).toBe(true);
-  });
-
-  it("dispatches no staging change from any checkbox while committing", async () => {
-    const store = await mountLoaded();
-    act(() => {
-      store.dispatch(loreRevisionCommit.pending("commit", COMMIT_ARGS));
-    });
-    recorded = [];
-
-    toggleEverything();
-
-    expect(stagingDispatches()).toHaveLength(0);
-  });
-
-  it("leaves staging enabled when no commit is running", async () => {
-    await mountLoaded();
-
-    expect(lastTree().selectionDisabled).toBe(false);
-    expect(lastStageAll().disabled).toBe(false);
-
-    recorded = [];
-    toggleEverything();
-
-    expect(
-      stagingDispatches().map((a) => a.type),
-      "row file, row directory, stage-all"
-    ).toEqual([
-      "submitFlow/setOptimisticStaging",
-      "submitFlow/setOptimisticStagingBulk",
-      "submitFlow/setOptimisticStagingBulk",
-    ]);
-  });
-
-  it("re-enables staging once the commit settles", async () => {
-    const store = await mountLoaded();
-    act(() => {
-      store.dispatch(loreRevisionCommit.pending("commit", COMMIT_ARGS));
-    });
-    act(() => {
-      store.dispatch(
-        loreRevisionCommit.rejected(new Error("boom"), "commit", COMMIT_ARGS)
-      );
-    });
-
-    expect(lastTree().selectionDisabled).toBe(false);
-    expect(lastStageAll().disabled).toBe(false);
-
-    recorded = [];
-    act(() => {
-      (lastTree().onSelectedClick as (n: FsNode, s: boolean) => void)(
-        fileNode,
-        true
-      );
-    });
-    expect(stagingDispatches()).toHaveLength(1);
-  });
-
-  it("explains the locked Stage-all checkbox on hover while committing", async () => {
-    const store = await mountLoaded();
-    act(() => {
-      store.dispatch(loreRevisionCommit.pending("commit", COMMIT_ARGS));
-    });
-
-    const stageAll = screen.getByRole("checkbox", { name: "stage-all" });
-    expect(stageAll).toHaveProperty("disabled", true);
-
-    // The disabled input swallows pointer events, so hover lands on its wrapper.
-    fireEvent.pointerMove(stageAll.parentElement!);
-
-    const tooltip = await screen.findByRole("tooltip");
-    expect(tooltip.textContent).toBe(i18n.t("submit.stage.commitInProgress"));
-    expect(tooltip.textContent).not.toBe("submit.stage.commitInProgress");
-  });
-
-  it("has no active tooltip on Stage-all when no commit is running", async () => {
-    await mountLoaded();
-
-    const stageAll = screen.getByRole("checkbox", { name: "stage-all" });
-    expect(stageAll).toHaveProperty("disabled", false);
-    expect(stageAll.parentElement!.hasAttribute("data-tooltip-trigger")).toBe(
-      false
+    expect(screen.queryByRole("checkbox")).toBeNull();
+    fireEvent.click(row("a.ts"));
+    fireEvent.click(row("b.ts"), { ctrlKey: true });
+    expect(moves()).toHaveLength(0);
+    fireEvent.click(
+      upper().getByRole("button", { name: i18n.t("submit.groups.add") })
     );
-
-    fireEvent.pointerMove(stageAll.parentElement!);
-    fireEvent.focus(stageAll.parentElement!);
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(moves()).toHaveLength(1);
+    expect(store.getState().submitFlow.optimisticStaging[REPO_ID]).toEqual({
+      "src/a.ts": true,
+      "src/b.ts": true,
     });
-
-    expect(screen.queryByRole("tooltip")).toBeNull();
+    fireEvent.doubleClick(lower().getByRole("treeitem", { name: "a.ts" }));
+    expect(row("a.ts")).toBeTruthy();
+    expect(
+      store.getState().submitFlow.optimisticStaging[REPO_ID]["src/a.ts"]
+    ).toBe(false);
   });
 
-  it("keeps the staging callbacks stable across the commit lifecycle", async () => {
+  it("prevents row and bulk moves while committing, then restores them", async () => {
     const store = await mountLoaded();
-    const onSelectedClick = lastTree().onSelectedClick;
-    const onStageAll = lastStageAll().onChange;
-
     act(() => {
       store.dispatch(loreRevisionCommit.pending("commit", COMMIT_ARGS));
     });
+    expect(stage()).toHaveProperty("disabled", true);
+    expect(stage().parentElement?.title).toBe(
+      i18n.t("submit.stage.commitInProgress")
+    );
+    expect(row("a.ts").draggable).toBe(false);
+    fireEvent.doubleClick(row("a.ts"));
+    fireEvent.click(stage());
+    expect(moves()).toHaveLength(0);
     act(() => {
       store.dispatch(
-        loreRevisionCommit.fulfilled(undefined, "commit", COMMIT_ARGS)
+        loreRevisionCommit.rejected(new Error("failed"), "commit", COMMIT_ARGS)
       );
     });
-
-    expect(lastTree().onSelectedClick).toBe(onSelectedClick);
-    expect(lastStageAll().onChange).toBe(onStageAll);
+    expect(stage()).toHaveProperty("disabled", false);
+    fireEvent.doubleClick(row("src"));
+    expect(moves()).toHaveLength(1);
+    expect(store.getState().submitFlow.optimisticStaging[REPO_ID]).toEqual({
+      "src/a.ts": true,
+      "src/b.ts": true,
+    });
+  });
+  it("locks membership even for stage all and unlocks explicitly", async () => {
+    await mountLoaded();
+    fireEvent.click(row("a.ts"));
+    fireEvent.click(
+      upper().getByRole("button", { name: i18n.t("submit.locks.lock") })
+    );
+    fireEvent.click(stage());
+    expect(row("a.ts")).toBeTruthy();
+    expect(lower().getByRole("treeitem", { name: "b.ts" })).toBeTruthy();
+    fireEvent.click(row("a.ts"));
+    fireEvent.click(
+      upper().getByRole("button", { name: i18n.t("submit.locks.unlock") })
+    );
+    fireEvent.doubleClick(row("a.ts"));
+    expect(lower().getByRole("treeitem", { name: "a.ts" })).toBeTruthy();
+  });
+  it("moves a Shift selection by drag and ignores external drops", async () => {
+    await mountLoaded();
+    const dest = screen.getByRole("region", {
+      name: i18n.t("submit.groups.pending"),
+    });
+    fireEvent.drop(dest);
+    expect(moves()).toHaveLength(0);
+    fireEvent.click(row("a.ts"));
+    fireEvent.click(row("b.ts"), { shiftKey: true });
+    const item = row("b.ts");
+    const capture = vi.fn();
+    Object.defineProperty(item, "setPointerCapture", {
+      value: capture,
+      configurable: true,
+    });
+    const previous = Object.getOwnPropertyDescriptor(
+      document,
+      "elementFromPoint"
+    );
+    Object.defineProperty(document, "elementFromPoint", {
+      value: () => dest,
+      configurable: true,
+    });
+    const pointer = (type: string, y: number) => {
+      const event = new MouseEvent(type, {
+        bubbles: true,
+        clientY: y,
+        button: 0,
+      });
+      Object.defineProperty(event, "pointerId", { value: 4 });
+      fireEvent(item, event);
+    };
+    try {
+      pointer("pointerdown", 10);
+      expect(capture).toHaveBeenCalledWith(4);
+      pointer("pointermove", 160);
+      pointer("pointercancel", 165);
+      pointer("pointerup", 166);
+      expect(moves()).toHaveLength(0);
+      pointer("pointerdown", 10);
+      pointer("pointerup", 160);
+    } finally {
+      if (previous)
+        Object.defineProperty(document, "elementFromPoint", previous);
+      else Reflect.deleteProperty(document, "elementFromPoint");
+    }
+    expect(moves()).toHaveLength(1);
+    expect(lower().getByRole("treeitem", { name: "a.ts" })).toBeTruthy();
+    expect(lower().getByRole("treeitem", { name: "b.ts" })).toBeTruthy();
   });
 });

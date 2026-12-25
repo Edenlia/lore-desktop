@@ -14,7 +14,7 @@ import repositoriesReducer from "@renderer/state/slices/repositoriesSlice";
 import revisionsReducer from "@renderer/state/slices/revisionsSlice";
 import submitFlowReducer from "@renderer/state/slices/submitFlowSlice";
 import i18n from "@renderer/utils/i18n";
-import { render } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { act } from "react";
 import { Provider } from "react-redux";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -24,7 +24,6 @@ import type { SliceRepository } from "@renderer/state/slices/repositoriesSlice";
 import type { FsNode } from "@shared/fs";
 
 const capturedTree: Array<Record<string, unknown>> = [];
-const capturedCheckbox: Array<Record<string, unknown>> = [];
 
 vi.mock("../../../FilesTree", () => ({
   FilesTree: (props: Record<string, unknown>) => {
@@ -35,14 +34,6 @@ vi.mock("../../../FilesTree", () => ({
 
 vi.mock("../../FilesTreeContextMenuConnected", () => ({
   FilesTreeContextMenuConnected: () => null,
-}));
-
-vi.mock("@epicgames/eds-react", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  Checkbox: (props: Record<string, unknown>) => {
-    capturedCheckbox.push(props);
-    return <input type="checkbox" aria-label="stage-all" readOnly />;
-  },
 }));
 
 const { SubmitFlowFilesTreeConnected, __resetSubmitFlowLoadGuardForTests } =
@@ -103,7 +94,6 @@ describe("SubmitFlowFilesTreeConnected view-emptied deleted directory guard", ()
 
   beforeEach(() => {
     capturedTree.length = 0;
-    capturedCheckbox.length = 0;
     recorded = [];
     __resetSubmitFlowLoadGuardForTests();
   });
@@ -189,12 +179,9 @@ describe("SubmitFlowFilesTreeConnected view-emptied deleted directory guard", ()
     const treeNodes = capturedTree[capturedTree.length - 1]?.tree as FsNode[];
     expect(collectPaths(treeNodes)).toEqual(["Included", "Included/app.ts"]);
 
-    const stageAll = capturedCheckbox[capturedCheckbox.length - 1] as {
-      onChange: (checked: boolean) => void;
-    };
-    act(() => {
-      stageAll.onChange(true);
-    });
+    fireEvent.click(
+      screen.getByRole("button", { name: i18n.t("submit.stage.all") })
+    );
 
     const bulk = recorded.find(
       (a) => a.type === "submitFlow/setOptimisticStagingBulk"

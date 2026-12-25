@@ -1,7 +1,13 @@
 // SPDX-FileCopyrightText: 2026 Epic Games, Inc.
 // SPDX-License-Identifier: MIT
 
-import { Tag, Text } from "@epicgames/eds-react";
+import {
+  BranchIcon,
+  BulletListIcon,
+  Tag,
+  Text,
+  themeVars,
+} from "@epicgames/eds-react";
 import { SubmitChangesFormConnected } from "@renderer/components/connected/SubmitChangesFormConnected";
 import { SubmitFlowFilesTreeConnected } from "@renderer/components/connected/SubmitFlowFilesTreeConnected";
 import { SubmitFlowHeaderMenuConnected } from "@renderer/components/connected/SubmitFlowHeaderMenuConnected";
@@ -43,11 +49,10 @@ const filesTreeStyle: CssProps = {
   position: "relative",
   display: "flex",
   flexDirection: "column",
-  overflowY: "auto",
-  overflowX: "hidden",
+  overflow: "hidden",
   flex: "1 1 auto",
   minHeight: 0,
-  alignItems: "flex-start",
+  alignItems: "stretch",
 };
 
 const handleWrapperStyle: CssProps = {
@@ -87,8 +92,9 @@ export const SubmitFlowSidebarConnected = () => {
     min: SUBMIT_FORM_MIN_HEIGHT,
     max: SUBMIT_FORM_MAX_HEIGHT,
   });
-  const [treeScrollElement, setTreeScrollElement] =
-    useState<HTMLDivElement | null>(null);
+  const [flat, setFlat] = useState(
+    () => localStorage.getItem("changes.view") === "list"
+  );
 
   return (
     <>
@@ -98,11 +104,62 @@ export const SubmitFlowSidebarConnected = () => {
             <Text variant="headingSM">{t("submit.filesTree.header")}</Text>
             <Tag label={changesCount} size="sm" />
           </div>
-          <SubmitFlowHeaderMenuConnected />
+          <div css={{ display: "flex", alignItems: "center", gap: spacing() }}>
+            <div
+              role="group"
+              aria-label={t("submit.view.label")}
+              css={{
+                display: "flex",
+                gap: 2,
+                padding: 2,
+                borderRadius: 5,
+                background: themeVars.color.background.fill.faint,
+                "& button": {
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 4,
+                  border: 0,
+                  background: "transparent",
+                  borderRadius: 4,
+                  color: "inherit",
+                  padding: "3px 7px",
+                  cursor: "pointer",
+                  fontSize: 12,
+                },
+                "& button:hover": {
+                  background: themeVars.color.background.fill.subtle.hover,
+                },
+                "& button[aria-pressed=true]": {
+                  background: themeVars.color.background.elevated.medium,
+                  color: themeVars.color.foreground.accent,
+                },
+              }}
+            >
+              {(["list", "tree"] as const).map((mode) => (
+                <button
+                  type="button"
+                  key={mode}
+                  aria-pressed={flat === (mode === "list")}
+                  onClick={() => {
+                    setFlat(mode === "list");
+                    localStorage.setItem("changes.view", mode);
+                  }}
+                >
+                  {mode === "list" ? (
+                    <BulletListIcon size={14} />
+                  ) : (
+                    <BranchIcon size={14} />
+                  )}
+                  {t(mode === "list" ? "submit.view.list" : "submit.view.tree")}
+                </button>
+              ))}
+            </div>
+            <SubmitFlowHeaderMenuConnected />
+          </div>
         </div>
-        <div css={filesTreeStyle} ref={setTreeScrollElement}>
+        <div css={filesTreeStyle}>
           <Suspense fallback={<FilesTreeSkeleton />}>
-            <SubmitFlowFilesTreeConnected scrollElement={treeScrollElement} />
+            <SubmitFlowFilesTreeConnected key={repositoryId} flat={flat} />
           </Suspense>
         </div>
         <div ref={submitFormRef}>

@@ -17,6 +17,7 @@ import {
   FolderIcon,
   FolderOpenIcon,
   LinkIcon,
+  LockIcon,
   MinusSquareIcon,
   PlusSquareIcon,
   Tag,
@@ -335,7 +336,24 @@ const findRowElement = (root: HTMLElement | null, key: string) => {
 // A virtualised row may not be mounted until the scroll it triggers renders.
 const maxFocusRetryFrames = 5;
 
+export interface ChangeTreeActions {
+  flat: boolean;
+  locked: ReadonlySet<string>;
+  onPick: (
+    node: FsNode,
+    event: React.MouseEvent | React.KeyboardEvent,
+    rows: readonly FilesTreeRow[]
+  ) => void;
+  onMove: (node: FsNode) => void;
+  onPointerDown: (
+    node: FsNode,
+    event: React.PointerEvent<HTMLDivElement>
+  ) => void;
+}
+
 type FilesTreeNodeProps = {
+  changeActions?: ChangeTreeActions;
+  onPick?: (node: FsNode, event: React.MouseEvent) => void;
   node: FsNode;
   rowKey: string;
   // The tree's single Tab stop (roving tabindex).
@@ -366,6 +384,8 @@ const FilesTreeNode = memo(
   ({
     node,
     rowKey,
+    changeActions,
+    onPick,
     isFocusable,
     level,
     isExpandable,
@@ -428,7 +448,18 @@ const FilesTreeNode = memo(
       statusAction != null ? statusColors[statusAction] : undefined;
 
     const handleClick = (event: React.MouseEvent) => {
-      if (isExpandable) {
+      if (onPick) {
+        onPick(node, event);
+        if (
+          !event.ctrlKey &&
+          !event.metaKey &&
+          !event.shiftKey &&
+          event.detail < 2 &&
+          node.type !== "directory" &&
+          !isSelected
+        )
+          onFileClick(node);
+      } else if (isExpandable) {
         onToggleFolder(node, !isOpen);
       } else if (
         onFileMultiSelect &&
@@ -441,8 +472,9 @@ const FilesTreeNode = memo(
     };
 
     // A nested repository is a directory, so it is not a file to open.
-    const handleDoubleClick =
-      onFileDoubleClick && !isExpandable && !node.isNestedRepository
+    const handleDoubleClick = changeActions
+      ? () => changeActions.onMove(node)
+      : onFileDoubleClick && !isExpandable && !node.isNestedRepository
         ? () => onFileDoubleClick(node)
         : undefined;
 
@@ -496,6 +528,12 @@ const FilesTreeNode = memo(
               fileTreeItemIgnoredStyle,
           ]}
           role="treeitem"
+          onPointerDown={
+            changeActions && !selectionDisabled
+              ? (event) => changeActions.onPointerDown(node, event)
+              : undefined
+          }
+          title={changeActions ? node.relativePath : undefined}
           aria-labelledby={nameId}
           aria-level={level + 1}
           aria-expanded={isExpandable ? isOpen : undefined}
@@ -519,9 +557,29 @@ const FilesTreeNode = memo(
           ) : null}
           <span
             css={fileTreeIconWrapperStyle}
+            onPointerDown={
+              changeActions && isExpandable
+                ? (event) => event.stopPropagation()
+                : undefined
+            }
             style={isSelected ? inheritedColorStyle : undefined}
+            onClick={
+              changeActions && isExpandable
+                ? (event) => {
+                    event.stopPropagation();
+                    onToggleFolder(node, !isOpen);
+                  }
+                : undefined
+            }
+            onDoubleClick={
+              changeActions && isExpandable ? noOpCallback : undefined
+            }
           >
-            {icon}
+            {changeActions?.flat && node.type === "directory" ? (
+              <FolderIcon size={16} />
+            ) : (
+              icon
+            )}
           </span>
           <Text
             id={nameId}
@@ -532,8 +590,17 @@ const FilesTreeNode = memo(
             ]}
             variant="paragraphMD"
           >
-            {node.name}
+            {changeActions?.flat ? node.relativePath : node.name}
           </Text>
+          {changeActions?.locked.has(node.relativePath) && node.status && (
+            <span
+              title={t("submit.locks.hint")}
+              aria-label={t("submit.locks.locked")}
+              css={{ display: "flex", flexShrink: 0 }}
+            >
+              <LockIcon size={14} />
+            </span>
+          )}
           {node.hasStatusChanges && node.type === "directory" ? (
             <Counter
               css={fileTreeCounterStyle}
@@ -674,6 +741,11 @@ const FilesTreeNode = memo(
   (prev, next) => {
     // Producers depend on primitives, so these identities are stable; comparing
     // them stops a row keeping a stale closure after a branch switch.
+    if (
+      prev.changeActions !== next.changeActions ||
+      prev.onPick !== next.onPick
+    )
+      return false;
     if (prev.onToggleFolder !== next.onToggleFolder) return false;
     if (prev.onFileClick !== next.onFileClick) return false;
     if (prev.onSelectedClick !== next.onSelectedClick) return false;
@@ -810,6 +882,7 @@ const FilesTreeShowMoreRow = memo(
 );
 
 export interface FilesTreeProps {
+  changeActions?: ChangeTreeActions;
   tree: FsNode[];
   // Directories whose listing was cut to a page; each gets a "Show more" row.
   pagination?: FilesTreePagination;
@@ -846,6 +919,7 @@ export interface FilesTreeProps {
 
 export const FilesTree = ({
   tree,
+  changeActions,
   pagination,
   onShowMore,
   selectedFilePath,
@@ -914,8 +988,20 @@ export const FilesTree = ({
   );
 
   const rows = useMemo(
-    () => flattenFilesTree(tree, { showOutOfView, isOpen, pagination }),
-    [tree, showOutOfView, isOpen, pagination]
+    () =>
+      flattenFilesTree(tree, {
+        showOutOfView,
+        isOpen,
+        pagination,
+        flat: changeActions?.flat,
+      }),
+    [tree, showOutOfView, isOpen, pagination, changeActions?.flat]
+  );
+  const pickRow = useCallback(
+    (node: FsNode, event: React.MouseEvent) => {
+      changeActions?.onPick(node, event, rows);
+    },
+    [changeActions, rows]
   );
 
   const [focusedRowKey, setFocusedRowKey] = useState<string | null>(null);
@@ -1106,7 +1192,11 @@ export const FilesTree = ({
         // A focused checkbox or button inside the row handles its own keys.
         if (target !== item) return;
         if (row.kind === "node") {
-          if (row.isExpandable) onToggleFolder(row.node, !row.isOpen);
+          if (changeActions) {
+            changeActions.onPick(row.node, event, rows);
+            if (row.node.type !== "directory" && event.key === "Enter")
+              onFileClick(row.node);
+          } else if (row.isExpandable) onToggleFolder(row.node, !row.isOpen);
           else onFileClick(row.node);
         } else if (row.kind === "more" && !row.isLoading && onShowMore) {
           const previousKeys: Record<string, true> = Object.create(null);
@@ -1127,6 +1217,9 @@ export const FilesTree = ({
     }
     event.preventDefault();
     if (targetIndex >= 0 && isNavigableRow(rows[targetIndex])) {
+      const targetRow = rows[targetIndex];
+      if (event.shiftKey && targetRow.kind === "node")
+        changeActions?.onPick(targetRow.node, event, rows);
       focusRow(targetIndex);
     }
   };
@@ -1145,6 +1238,8 @@ export const FilesTree = ({
         <FilesTreeNode
           key={row.key}
           rowKey={row.key}
+          changeActions={changeActions}
+          onPick={changeActions ? pickRow : undefined}
           isFocusable={index === tabStopIndex}
           node={row.node}
           level={row.level}
@@ -1212,7 +1307,9 @@ export const FilesTree = ({
         style={isLoading ? loadingStyle : noPaddingStyle}
         role="tree"
         aria-label={t("filesTree.files")}
-        aria-multiselectable={onFileMultiSelect ? true : undefined}
+        aria-multiselectable={
+          changeActions || onFileMultiSelect ? true : undefined
+        }
         aria-busy={isLoading || undefined}
         // Rows belong to the last loaded revision; keep keyboard and
         // checkbox focus out, matching the pointerEvents: none above.

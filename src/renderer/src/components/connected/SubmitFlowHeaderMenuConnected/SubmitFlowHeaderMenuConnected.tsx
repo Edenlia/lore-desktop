@@ -29,6 +29,7 @@ import {
 import { spacing } from "@renderer/theme/spacing";
 import { criticalDialogTextStyle } from "@renderer/theme/styles";
 import { STABLE_EMPTY_OBJECT } from "@renderer/utils/stableReferences";
+import { readStagingLocks } from "@renderer/utils/stagingLocks";
 import { getStatusFilesSummary } from "@renderer/utils/statusFilesSummary";
 import { buildFileBrowserUrl } from "@renderer/utils/urlHelpers";
 import { useCallback, useEffect, useMemo, useRef } from "react";
@@ -110,12 +111,16 @@ export const SubmitFlowHeaderMenuConnected = () => {
       STABLE_EMPTY_OBJECT;
     const allFiles: string[] = [];
     const stagedFiles: string[] = [];
+    const locked = readStagingLocks(repositoryPath ?? "");
     for (const file of files ?? []) {
       if (file.flagConflict) continue;
       const fullPath = `${repositoryPath ?? ""}/${file.path}`;
       allFiles.push(fullPath);
       const optimisticValue = staging[file.path];
-      if (optimisticValue !== undefined ? optimisticValue : file.flagStaged) {
+      if (
+        !locked.has(file.path) &&
+        (optimisticValue !== undefined ? optimisticValue : file.flagStaged)
+      ) {
         stagedFiles.push(fullPath);
       }
     }

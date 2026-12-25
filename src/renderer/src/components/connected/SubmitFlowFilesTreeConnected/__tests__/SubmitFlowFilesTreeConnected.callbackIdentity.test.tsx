@@ -1,9 +1,6 @@
 // SPDX-FileCopyrightText: 2026 Epic Games, Inc.
 // SPDX-License-Identifier: MIT
 
-// FilesTreeNode's comparator compares these callbacks. onSelectedClick reads
-// statusFiles through a ref for that reason; this fails if the ref is removed.
-//
 // @vitest-environment jsdom
 
 import { configureStore } from "@reduxjs/toolkit";
@@ -16,8 +13,9 @@ import submitFlowReducer, {
   setConflictResolution,
   setOptimisticStaging,
 } from "@renderer/state/slices/submitFlowSlice";
+import i18n from "@renderer/utils/i18n";
 import { ConflictResolutionSide } from "@shared/conflicts";
-import { render } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { act } from "react";
 import { Provider } from "react-redux";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -36,18 +34,6 @@ vi.mock("../../../FilesTree", () => ({
 
 vi.mock("../../FilesTreeContextMenuConnected", () => ({
   FilesTreeContextMenuConnected: () => null,
-}));
-
-// onSelectedAllClick goes to the "stage all" Checkbox rather than a row, so the
-// FilesTree mock above never sees it. Partial-mock only Checkbox to capture it.
-const capturedCheckbox: Array<Record<string, unknown>> = [];
-
-vi.mock("@epicgames/eds-react", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  Checkbox: (props: Record<string, unknown>) => {
-    capturedCheckbox.push(props);
-    return null;
-  },
 }));
 
 const { SubmitFlowFilesTreeConnected, __resetSubmitFlowLoadGuardForTests } =
@@ -128,15 +114,25 @@ describe("SubmitFlowFilesTreeConnected callback identity", () => {
   beforeEach(() => {
     __resetSubmitFlowLoadGuardForTests();
     captured.length = 0;
-    capturedCheckbox.length = 0;
 
     // The component suspends on a staged-directory load that reads through the
     // preload bridge, which jsdom has no equivalent for. Unstubbed it rejects,
     // and the component then never renders.
     (window as unknown as { api: unknown }).api = {
-      getRepositoryFs: vi.fn(() =>
-        Promise.resolve({ entries: [], totalCount: 0 })
-      ),
+      getRepositoryFs: vi.fn(async (_depth: number, path: string) => {
+        const names = path.endsWith("src")
+          ? ["src/a.ts", "src/b.ts", "src/c.ts", "src/conflict.ts"]
+          : ["src"];
+        return {
+          entries: names.map((relativePath) => ({
+            name: relativePath.split("/").pop(),
+            relativePath,
+            fullPath: REPO_PATH + "/" + relativePath,
+            type: relativePath === "src" ? "directory" : "file",
+          })),
+          totalCount: names.length,
+        };
+      }),
     };
   });
 
@@ -174,40 +170,10 @@ describe("SubmitFlowFilesTreeConnected callback identity", () => {
     const last = captured[captured.length - 1];
 
     expect(last.onFileClick).toBe(first.onFileClick);
-    expect(last.onDirectoryClick).toBe(first.onDirectoryClick);
-    expect(last.onSelectedClick).toBe(first.onSelectedClick);
+    expect(last.changeActions).toBeDefined();
   });
 
-  it("keeps onSelectedAllClick stable across a status read and a staging toggle", async () => {
-    const store = makeStore();
-    act(() => {
-      store.dispatch(statusRead([makeFile("src/a.ts"), makeFile("src/b.ts")]));
-    });
-    await mountLoaded(store);
-
-    const first = capturedCheckbox[capturedCheckbox.length - 1];
-    const rendersBefore = capturedCheckbox.length;
-
-    act(() => {
-      store.dispatch(statusRead([makeFile("src/a.ts"), makeFile("src/b.ts")]));
-    });
-    act(() => {
-      store.dispatch(
-        setOptimisticStaging({
-          repositoryId: REPO_ID,
-          filePath: "src/a.ts",
-          isStaged: true,
-        })
-      );
-    });
-
-    expect(capturedCheckbox.length).toBeGreaterThan(rendersBefore);
-    expect(capturedCheckbox[capturedCheckbox.length - 1].onChange).toBe(
-      first.onChange
-    );
-  });
-
-  it("keeps onSelectedClick stable across a staging toggle", async () => {
+  it("keeps preview stable across a staging toggle", async () => {
     const store = makeStore();
     act(() => {
       store.dispatch(statusRead([makeFile("src/a.ts"), makeFile("src/b.ts")]));
@@ -230,12 +196,10 @@ describe("SubmitFlowFilesTreeConnected callback identity", () => {
     });
 
     expect(captured.length).toBeGreaterThan(rendersBefore);
-    expect(captured[captured.length - 1].onSelectedClick).toBe(
-      first.onSelectedClick
-    );
+    expect(captured[captured.length - 1].onFileClick).toBe(first.onFileClick);
   });
 
-  it("keeps onSelectedClick stable even when the file set itself changes", async () => {
+  it("keeps preview stable even when the file set itself changes", async () => {
     const store = makeStore();
     act(() => {
       store.dispatch(statusRead([makeFile("src/a.ts")]));
@@ -253,10 +217,7 @@ describe("SubmitFlowFilesTreeConnected callback identity", () => {
 
     expect(captured.length).toBeGreaterThan(rendersBefore);
 
-    // The ref exposes the latest files without churning the identity.
-    expect(captured[captured.length - 1].onSelectedClick).toBe(
-      first.onSelectedClick
-    );
+    expect(captured[captured.length - 1].onFileClick).toBe(first.onFileClick);
   });
 
   it("deselect-all keeps resolved conflict paths staged", async () => {
@@ -314,11 +275,9 @@ describe("SubmitFlowFilesTreeConnected callback identity", () => {
 
     recorded.length = 0;
 
-    // Deselect all via the Checkbox onChange
-    const lastCheckbox = capturedCheckbox[capturedCheckbox.length - 1];
-    act(() => {
-      (lastCheckbox.onChange as (selected: boolean) => void)(false);
-    });
+    fireEvent.click(
+      screen.getByRole("button", { name: i18n.t("submit.unstage.all") })
+    );
 
     const bulkActions = recorded.filter(
       (a) => a.type === "submitFlow/setOptimisticStagingBulk"

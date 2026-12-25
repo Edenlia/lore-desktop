@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Epic Games, Inc.
 // SPDX-License-Identifier: MIT
 
-import { Checkbox, Link, Text, themeVars, Tooltip } from "@epicgames/eds-react";
+import { Link } from "@epicgames/eds-react";
+import { useResizable } from "@renderer/hooks/useResizable";
 import { filesTreeListStagedDirectories } from "@renderer/state/actions/filesTreeListStagedDirectories";
 import { useAppDispatch, useAppSelector } from "@renderer/state/hooks";
 import { fileTreeSelectedPathSelector } from "@renderer/state/selectors/fileTreeSelectedPathSelector";
@@ -12,8 +13,7 @@ import {
 import {
   lastLoadedRepositoryIdSelector,
   lastLoadedRepositoryRevisionLocalSelector,
-  lastLoadedRepositoryRevisionSelector,
-  lastLoadedRepositoryStatusFilesSelector,
+  lastLoadedRepositoryRepositoryPathSelector,
 } from "@renderer/state/selectors/lastLoadedRepositorySelector";
 import { selectLastLoadedRepositoryStatusFileIndexes } from "@renderer/state/selectors/lastLoadedRepositoryStatusFileIndexesSelector";
 import { selectMissingStagedDirectories } from "@renderer/state/selectors/missingStagedDirectoriesSelector";
@@ -25,45 +25,26 @@ import {
   dropDirectoryListings,
   setDirectoryListings,
 } from "@renderer/state/slices/filesTreeSlice";
-import {
-  setOptimisticStaging,
-  setOptimisticStagingBulk,
-} from "@renderer/state/slices/submitFlowSlice";
-import { spacing } from "@renderer/theme/spacing";
-import { checkBoxWithTextStyle } from "@renderer/theme/styles";
+import { setOptimisticStagingBulk } from "@renderer/state/slices/submitFlowSlice";
+import { resizeHandleStyle } from "@renderer/theme/styles";
 import i18nInstance from "@renderer/utils/i18n";
-import { STABLE_EMPTY_OBJECT } from "@renderer/utils/stableReferences";
-import { buildSubmitFlowUrl } from "@renderer/utils/urlHelpers";
 import {
-  createElement,
-  useCallback,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-} from "react";
+  readStagingLocks,
+  writeStagingLocks,
+} from "@renderer/utils/stagingLocks";
+import { buildSubmitFlowUrl } from "@renderer/utils/urlHelpers";
+import { createElement, useCallback, useState, useMemo } from "react";
 import { useTranslation } from "react-i18next";
+import { useStore } from "react-redux";
 import { push } from "redux-first-history";
 
-import { FilesTree } from "../../FilesTree";
+import { groupChanges } from "./changeGroups";
+import { ChangePane, type PaneSelection } from "./ChangePane";
 
 import type { LinkProps } from "@epicgames/eds-react";
-import type { AppDispatch } from "@renderer/state/store";
-import type { CssProps } from "@renderer/theme/styles";
+import type { AppDispatch, RootState } from "@renderer/state/store";
 import type { FsNode } from "@shared/fs";
 import type { MouseEvent, ReactElement } from "react";
-
-const submitFlowFilesTreeWrapperStyle: CssProps = {
-  display: "flex",
-  alignItems: "center",
-  marginLeft: spacing(),
-  gap: spacing(),
-  cursor: "pointer",
-  width: "100%",
-  borderRadius: themeVars.size.borderRadius[5],
-  "&:hover": {
-    background: themeVars.color.background.fill.subtle.hover,
-  },
-};
 
 // Survives unmount: this component suspends by throwing, so the mount that
 // starts the load is not the one that finishes it — clearing on unmount re-armed
@@ -214,35 +195,18 @@ function beginLoad(
 }
 
 export interface ISubmitFlowFilesTreeConnectedProps {
-  scrollElement?: HTMLElement | null;
+  flat?: boolean;
 }
 
 export const SubmitFlowFilesTreeConnected = ({
-  scrollElement,
+  flat = false,
 }: ISubmitFlowFilesTreeConnectedProps) => {
   const dispatch = useAppDispatch();
-  const { t } = useTranslation();
-
   const repositoryId = useAppSelector(lastLoadedRepositoryIdSelector);
-  const statusFiles = useAppSelector(lastLoadedRepositoryStatusFilesSelector);
-  const hashId = useAppSelector(lastLoadedRepositoryRevisionSelector);
+  const root = useAppSelector(lastLoadedRepositoryRepositoryPathSelector) ?? "";
   const revisionLocal = useAppSelector(
     lastLoadedRepositoryRevisionLocalSelector
   );
-  const filesTree = useAppSelector(lastLoadedRepositoryChangesFileTreeSelector);
-  const selectedFilePath = useAppSelector(fileTreeSelectedPathSelector);
-  const optimisticStaging = useAppSelector(
-    (state) =>
-      state.submitFlow.optimisticStaging[repositoryId ?? ""] ??
-      STABLE_EMPTY_OBJECT
-  );
-  const statusFileIndexes = useAppSelector(
-    selectLastLoadedRepositoryStatusFileIndexes
-  );
-  // revisionCommit takes no paths and commits whatever the SDK has staged, and
-  // the commit wipes optimisticStaging, so a toggle made mid-commit is lost.
-  const isCommitting = useAppSelector((state) => state.revisions.isCommitting);
-
   // Observes the tree itself, not just the key: resetFilesTree() on a repo
   // round-trip, the File Browser refilling the bucket with only "/", and
   // folders created between visits all leave revisionLocal matched.
@@ -265,189 +229,151 @@ export const SubmitFlowFilesTreeConnected = ({
     throw inFlightLoad;
   }
 
-  const onFileClick = useCallback(
-    (node: FsNode) => {
-      if (!repositoryId || !hashId) return;
-      if (node.type !== "directory") {
-        const url = buildSubmitFlowUrl(repositoryId, node.relativePath);
+  return <ChangeGroups key={root} root={root} flat={flat} />;
+};
 
-        dispatch(push(url));
-      }
-    },
-    [dispatch, hashId, repositoryId]
+function ChangeGroups({ root, flat }: { root: string; flat: boolean }) {
+  const dispatch = useAppDispatch();
+  const store = useStore<RootState>();
+  const { t } = useTranslation();
+  const repositoryId = useAppSelector(lastLoadedRepositoryIdSelector);
+  const tree = useAppSelector(lastLoadedRepositoryChangesFileTreeSelector);
+  const indexes = useAppSelector(selectLastLoadedRepositoryStatusFileIndexes);
+  const isCommitting = useAppSelector((state) => state.revisions.isCommitting);
+  const preview = useAppSelector(fileTreeSelectedPathSelector);
+  const groups = useMemo(
+    () => groupChanges(tree, indexes?.stagedPathsSet ?? new Set(), flat),
+    [tree, indexes, flat]
   );
-
-  const onDirectoryClick = useCallback(
-    (node: FsNode, _willOpen: boolean) => {
-      if (repositoryId) {
-        const url = buildSubmitFlowUrl(repositoryId, `${node.relativePath}/`);
-
-        dispatch(push(url));
-      }
-    },
-    [repositoryId, dispatch]
-  );
-
-  // statusFiles is a fresh array each status read and optimisticStaging gets a
-  // new identity on every staging toggle. Closing over either would churn the
-  // row callbacks' identities, which FilesTreeNode's comparator now compares.
-  // No dep array: mirror on every render, as in RevisionsHistoryConnected.
-  const statusFilesRef = useRef(statusFiles);
-  const optimisticStagingRef = useRef(optimisticStaging);
-  const statusFileIndexesRef = useRef(statusFileIndexes);
-  const isCommittingRef = useRef(isCommitting);
-  useLayoutEffect(() => {
-    statusFilesRef.current = statusFiles;
-    optimisticStagingRef.current = optimisticStaging;
-    statusFileIndexesRef.current = statusFileIndexes;
-    isCommittingRef.current = isCommitting;
+  const [locked, setLocked] = useState(() => readStagingLocks(root));
+  const [picked, setPicked] = useState<PaneSelection | null>(null);
+  const [dropTarget, setDropTarget] = useState<boolean | null>(null);
+  const { targetRef, handleProps } = useResizable({
+    axis: "vertical",
+    edge: "end",
+    min: 65,
   });
 
-  const updateStagingIfNeeded = useCallback(
-    (filePath: string, selected: boolean, currentFlagStaged: boolean) => {
-      if (!repositoryId) return;
+  const selection = useMemo(() => {
+    const path = preview?.slice(1);
+    if (!picked)
+      return {
+        pending: !!path && groups.pending.paths.has(path),
+        paths: new Set(path ? [path] : []),
+        anchor: path || null,
+      };
+    const allowed = picked.pending
+      ? groups.pending.paths
+      : groups.changes.paths;
+    return {
+      ...picked,
+      paths: new Set(Array.from(picked.paths).filter((p) => allowed.has(p))),
+    };
+  }, [picked, preview, groups]);
 
-      const optimisticValue = optimisticStagingRef.current[filePath];
-      const currentlyStaged =
-        optimisticValue !== undefined ? optimisticValue : currentFlagStaged;
-
-      if (currentlyStaged !== selected) {
-        dispatch(
-          setOptimisticStaging({
-            repositoryId,
-            filePath,
-            isStaged: selected,
-          })
-        );
-      }
+  const onPreview = useCallback(
+    (node: FsNode) => {
+      if (
+        repositoryId &&
+        node.type !== "directory" &&
+        fileTreeSelectedPathSelector(store.getState()) !==
+          "/" + node.relativePath
+      )
+        dispatch(push(buildSubmitFlowUrl(repositoryId, node.relativePath)));
     },
-    [dispatch, repositoryId]
+    [dispatch, store, repositoryId]
   );
 
-  const onSelectedAllClick = useCallback(
-    (selected: boolean) => {
-      const currentStatusFiles = statusFilesRef.current;
-      if (!repositoryId || !currentStatusFiles || isCommittingRef.current) {
-        return;
+  const onLock = useCallback(
+    (paths: ReadonlySet<string>, lock: boolean) => {
+      if (store.getState().revisions.isCommitting) return;
+      const next = new Set(locked);
+      for (const path of paths) {
+        if (lock) next.add(path);
+        else next.delete(path);
       }
+      writeStagingLocks(root, next);
+      setLocked(next);
+    },
+    [locked, root, store]
+  );
 
-      const resolvedConflicts =
-        statusFileIndexesRef.current?.resolvedConflictPathsSet;
-      const currentOptimistic = optimisticStagingRef.current;
-
+  const onMove = useCallback(
+    (paths: ReadonlySet<string>, pending: boolean) => {
+      const state = store.getState();
+      if (
+        !repositoryId ||
+        state.revisions.isCommitting ||
+        lastLoadedRepositoryIdSelector(state) !== repositoryId
+      )
+        return;
+      const index = selectLastLoadedRepositoryStatusFileIndexes(state);
+      if (!index) return;
       const entries: Record<string, boolean> = Object.create(null);
-      for (const file of currentStatusFiles) {
-        // Unchecking "stage all" must not unstage resolved conflicts — they
-        // stay staged so the resolution isn't lost at commit time.
-        if (!selected && resolvedConflicts?.has(file.path)) continue;
-        const optimisticValue = currentOptimistic[file.path];
-        const currentlyStaged =
-          optimisticValue !== undefined ? optimisticValue : file.flagStaged;
-        if (currentlyStaged !== selected) {
-          entries[file.path] = selected;
-        }
+      for (const path of paths) {
+        // Status can change while dragging. Recheck the source and preserve
+        // resolved conflicts, whose staged resolution is needed at commit.
+        if (
+          !index.statusByPath[path] ||
+          locked.has(path) ||
+          index.stagedPathsSet.has(path) === pending ||
+          (!pending && index.resolvedConflictPathsSet.has(path))
+        )
+          continue;
+        entries[path] = pending;
       }
-
-      if (Object.keys(entries).length) {
-        dispatch(setOptimisticStagingBulk({ repositoryId, entries }));
-      }
+      if (!Object.keys(entries).length) return;
+      dispatch(setOptimisticStagingBulk({ repositoryId, entries }));
+      setPicked(null);
     },
-    [repositoryId, dispatch]
+    [store, repositoryId, dispatch, locked]
   );
 
-  const onSelectedClick = useCallback(
-    (node: FsNode, selected: boolean) => {
-      const currentStatusFiles = statusFilesRef.current;
-      if (!repositoryId || !currentStatusFiles || isCommittingRef.current) {
-        return;
-      }
-
-      if (node.type === "directory") {
-        const prefix = node.relativePath + "/";
-        const currentOptimistic = optimisticStagingRef.current;
-        const resolvedConflicts =
-          statusFileIndexesRef.current?.resolvedConflictPathsSet;
-        const entries: Record<string, boolean> = Object.create(null);
-
-        for (const statusFile of currentStatusFiles) {
-          // Same rule as deselect-all: unchecking a folder must not unstage
-          // resolved conflicts beneath it — they stay staged so the
-          // resolution isn't lost at commit time.
-          if (!selected && resolvedConflicts?.has(statusFile.path)) continue;
-          if (
-            statusFile.path === node.relativePath ||
-            statusFile.path.startsWith(prefix)
-          ) {
-            const optimisticValue = currentOptimistic[statusFile.path];
-            const currentlyStaged =
-              optimisticValue !== undefined
-                ? optimisticValue
-                : statusFile.flagStaged;
-            if (currentlyStaged !== selected) {
-              entries[statusFile.path] = selected;
-            }
-          }
-        }
-
-        if (Object.keys(entries).length) {
-          dispatch(setOptimisticStagingBulk({ repositoryId, entries }));
-        }
-        return;
-      }
-
-      const statusFile = currentStatusFiles.find(
-        (f) => f.path === node.relativePath
-      );
-      if (statusFile) {
-        updateStagingIfNeeded(
-          node.relativePath,
-          selected,
-          statusFile.flagStaged
-        );
-      }
-    },
-    [repositoryId, dispatch, updateStagingIfNeeded]
-  );
-
-  const allFilesStaged = useMemo(() => {
-    if (!statusFiles) return false;
-
-    return statusFiles.every((file) => {
-      const optimisticValue = optimisticStaging[file.path];
-      return optimisticValue !== undefined ? optimisticValue : file.flagStaged;
-    });
-  }, [statusFiles, optimisticStaging]);
-
+  const shared = {
+    flat,
+    locked,
+    selection,
+    disabled: isCommitting,
+    onPick: setPicked,
+    onLock,
+    onMove,
+    onPreview,
+    setDropTarget,
+  };
   return (
     <>
-      {/* On the wrapper, not the checkbox: a disabled checkbox blocks the
-      tooltip's hover. Stage-all only — per-row tooltips cost too much to mount
-      on large change lists. */}
-      <Tooltip
-        label={t("submit.stage.commitInProgress")}
-        disabled={!isCommitting}
+      <div
+        ref={targetRef}
+        css={{ height: "55%", flexShrink: 0, maxHeight: "calc(100% - 70px)" }}
       >
-        <div css={submitFlowFilesTreeWrapperStyle}>
-          <Checkbox
-            css={checkBoxWithTextStyle}
-            label={<Text variant="paragraphMD">{t("submit.stage.all")}</Text>}
-            checked={allFilesStaged}
-            disabled={isCommitting}
-            onChange={onSelectedAllClick}
-          />
-        </div>
-      </Tooltip>
-      <FilesTree
-        tree={filesTree}
-        selectedFilePath={selectedFilePath}
-        scrollElement={scrollElement}
-        onFileClick={onFileClick}
-        onDirectoryClick={onDirectoryClick}
-        onSelectedClick={onSelectedClick}
-        selectable
-        selectionDisabled={isCommitting}
-        expandedByDefault
+        <ChangePane
+          {...shared}
+          pending={false}
+          group={groups.changes}
+          dropTarget={dropTarget === false}
+        />
+      </div>
+      <div
+        {...handleProps}
+        aria-label={t("submit.groups.resize")}
+        css={[
+          resizeHandleStyle,
+          {
+            height: 5,
+            cursor: "row-resize",
+            touchAction: "none",
+            flexShrink: 0,
+          },
+        ]}
       />
+      <div css={{ flex: 1, minHeight: 0 }}>
+        <ChangePane
+          {...shared}
+          pending
+          group={groups.pending}
+          dropTarget={dropTarget === true}
+        />
+      </div>
     </>
   );
-};
+}

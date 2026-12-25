@@ -90,7 +90,11 @@ it("walks nested files for a root revision without diffing against the zero hash
   expect(files).toMatchObject([
     { path: "src/ship.ts", action: LoreFileAction.ADD },
   ]);
-  expect(await revisionSides(root, files[0], signal)).toEqual(["+a ⏎∅"]);
+  expect(await revisionSides(root, files[0], signal)).toMatchObject({
+    lines: ["+a ⏎∅"],
+    base: "—",
+    target: expect.stringContaining("No BOM"),
+  });
   const patch = await loadRevisionPatch(root, files[0], signal);
   expect(patch).toMatch(/\+a\n\\ No newline at end of file$/);
 

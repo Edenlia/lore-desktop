@@ -48,7 +48,8 @@ function Patch({
   file: ChangedFile;
 }) {
   const { t } = useTranslation();
-  const [sides, setSides] = useState<string[]>();
+  const [sides, setSides] =
+    useState<Awaited<ReturnType<typeof revisionSides>>>();
   const [lines, setLines] = useState<string[] | null>();
   useEffect(() => {
     const controller = new AbortController();
@@ -56,7 +57,7 @@ function Patch({
       .catch(() => null)
       .then(async (result) => {
         controller.signal.throwIfAborted();
-        if (result?.length) {
+        if (result) {
           setSides(result);
           return "";
         }
@@ -74,7 +75,9 @@ function Patch({
   if (sides)
     return (
       <SplitComparison
-        lines={sides}
+        lines={sides.lines}
+        base={sides.base}
+        target={sides.target}
         left={request.parent?.slice(0, 9) || t("compare.base")}
         right={request.revision.slice(0, 9)}
       />
@@ -84,6 +87,26 @@ function Patch({
   if (lines === null)
     return <span role="alert">{t("revisions.readError")}</span>;
   if (!lines.length) return <span>{t("revisions.noPatch")}</span>;
+  const firstHunk = lines.findIndex((line) =>
+    /^@@ -\d+(,\d+)? \+\d+(,\d+)? @@/.test(line)
+  );
+  if (firstHunk >= 0) {
+    const patch: string[] = [];
+    for (const line of lines.slice(firstHunk)) {
+      if (line.startsWith("\\ No newline") && patch.length)
+        patch[patch.length - 1] += " ⏎∅";
+      else if (/^(?:@@ |[ +-])/.test(line)) patch.push(line);
+    }
+    return (
+      <SplitComparison
+        lines={patch}
+        base={t("compare.patch")}
+        target={t("compare.patch")}
+        left={request.parent?.slice(0, 9) || t("compare.base")}
+        right={request.revision.slice(0, 9)}
+      />
+    );
+  }
   return (
     <pre
       css={{

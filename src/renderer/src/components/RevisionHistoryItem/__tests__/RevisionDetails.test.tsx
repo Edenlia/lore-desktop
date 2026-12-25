@@ -35,7 +35,11 @@ vi.mock("@renderer/state/actions/revisionChanges", () => ({
   listRevisionChanges: async () => [
     { path: "src/file.ts", action: LoreFileAction.KEEP },
   ],
-  revisionSides: vi.fn(async () => ["-before", "+after"]),
+  revisionSides: vi.fn(async () => ({
+    lines: ["-before", "+after"],
+    base: "LF",
+    target: "CRLF",
+  })),
   loadRevisionPatch: vi.fn(),
 }));
 
@@ -56,6 +60,16 @@ it("keeps the history list accessible until a file is clicked, then compares aga
   fireEvent.click(file);
   await screen.findByText("before");
   screen.getByText("after");
+  screen.getByText("base · LF");
+  screen.getByText("head · CRLF");
+  fireEvent.click(screen.getByRole("button", { name: "Next change" }));
+  screen.getByText("1 / 1");
+  fireEvent.click(screen.getByRole("button", { name: "Inline" }));
+  expect(
+    screen.getByRole("button", { name: "Inline" }).getAttribute("aria-pressed")
+  ).toBe("true");
+  fireEvent.click(screen.getByRole("button", { name: "Side by side" }));
+  fireEvent.click(screen.getByRole("button", { name: "Previous change" }));
   expect(revisionSides).toHaveBeenCalledWith(
     expect.objectContaining({ parent: "base", revision: "head" }),
     expect.objectContaining({ path: "src/file.ts" }),

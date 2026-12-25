@@ -24,7 +24,7 @@ import {
   MAX_MARKDOWN_PREVIEW_CHARS,
 } from "@renderer/components/FilesTreeMarkdownFile";
 import { FilesTreeTextFile } from "@renderer/components/FilesTreeTextFile";
-import { SplitComparison } from "@renderer/components/SplitComparison";
+import { WorkingComparison } from "@renderer/components/WorkingComparison";
 import { getActiveOperation } from "@renderer/observability/activeOperations";
 import { useFirstVisible } from "@renderer/observability/useFirstVisible";
 import {
@@ -72,6 +72,7 @@ import {
 } from "@renderer/state/slices/submitFlowSlice";
 import { spacing } from "@renderer/theme/spacing";
 import { centeredBoxStyle } from "@renderer/theme/styles";
+import { decodeWithBom } from "@renderer/utils/decodeWithBom";
 import { isSupportedImage } from "@renderer/utils/isSupportedImage";
 import {
   hasNoPreciseExtension,
@@ -169,7 +170,7 @@ export const FilesTreeFileConnected = memo(
     resolveConflicts = false,
     compare = false,
   }: IFilesTreeFileConnectedProps) => {
-    const [split, setSplit] = useState(true);
+    const [showDiff, setShowDiff] = useState(compare);
     const frameContentRef = useRef<HTMLDivElement>(null);
     const { t } = useTranslation();
     const dispatch = useAppDispatch();
@@ -503,6 +504,21 @@ export const FilesTreeFileConnected = memo(
       [dispatch, store]
     );
 
+    const cleanFile = useMemo(
+      () =>
+        file?.content &&
+        fileStatus &&
+        !hasConflict &&
+        !showDiff &&
+        !file.isBinary
+          ? buildRowsFromParsedDiff({
+              path: filePath,
+              content: decodeWithBom(file.content),
+              parsedDiff: null,
+            })
+          : null,
+      [file, fileStatus, hasConflict, showDiff, filePath]
+    );
     const nothingToShow =
       (!file || (!file.content && !file.rowsCount && !file.isBinary)) &&
       !(hasConflict && (fileTextConflict || fileBinaryConflict));
@@ -565,19 +581,19 @@ export const FilesTreeFileConnected = memo(
       (!!resolvedSide || storedResolution === ConflictResolutionSide.MANUAL);
 
     const canCompare =
-      compare &&
+      (compare || fileStatus || Boolean(file?.parsedDiff?.length)) &&
       !hasConflict &&
       !isImageFile &&
       file &&
       !file.isBinary &&
-      file.rows.length > 0;
-    if (canCompare && split) {
+      !file.isTooLargeToPreview;
+    if (canCompare && showDiff) {
       content = (
-        <SplitComparison
-          key={filePath}
-          lines={file.rows}
-          left={t("compare.base")}
-          right={t("compare.local")}
+        <WorkingComparison
+          key={JSON.stringify([repositoryId, file.revision, filePath])}
+          file={file}
+          path={fileStatus?.fromPath || fileStatus?.path || filePath.slice(1)}
+          action={fileStatus?.action}
         />
       );
     } else if (isImageFile) {
@@ -759,7 +775,7 @@ export const FilesTreeFileConnected = memo(
         content = (
           <FilesTreeTextFile
             filePath={filePath}
-            file={file}
+            file={cleanFile ?? file}
             scrollingRef={frameContentRef}
           />
         );
@@ -775,17 +791,29 @@ export const FilesTreeFileConnected = memo(
           <div css={frameStyle}>
             <div css={frameHeaderStyle}>
               {canCompare && (
-                <Button
-                  variant="ghost"
-                  onClick={() => setSplit((value) => !value)}
-                >
-                  {t(split ? "compare.inline" : "compare.split")}
-                </Button>
+                <div css={{ display: "flex", gap: 4, marginRight: 12 }}>
+                  <Button
+                    size="sm"
+                    variant={showDiff ? "ghost" : "solid"}
+                    aria-pressed={!showDiff}
+                    onClick={() => setShowDiff(false)}
+                  >
+                    {t("compare.file")}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant={showDiff ? "solid" : "ghost"}
+                    aria-pressed={showDiff}
+                    onClick={() => setShowDiff(true)}
+                  >
+                    {t("compare.diff")}
+                  </Button>
+                </div>
               )}
               {isImageView && (
                 <Text variant="uiMD">{filePath?.split("/").pop()}</Text>
               )}
-              {isMarkdown && !(canCompare && split) && (
+              {isMarkdown && !(canCompare && showDiff) && (
                 <SegmentedControl
                   value={noPreciseExtension ? FileViewMode.RENDERED : viewMode}
                   onChange={setViewMode}

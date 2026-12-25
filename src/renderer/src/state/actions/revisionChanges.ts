@@ -7,10 +7,14 @@ import {
   LoreNodeType,
 } from "@lore-vcs/sdk/types/enums";
 import { awaitLoreInvoke } from "@renderer/utils/awaitLoreInvoke";
+import { inspectText } from "@renderer/utils/textFormat";
 import { diffLines } from "diff";
 import { ulid } from "ulid";
 
-import { readRevisionFile } from "./loreRepositoryViewReadNamedFile";
+import {
+  readRevisionFile,
+  readRevisionBytes,
+} from "./loreRepositoryViewReadNamedFile";
 import { withRevisionTree } from "./withLoreViewsFolder";
 
 import type { WithLoreViewsFolderRequest } from "./withLoreViewsFolder";
@@ -127,8 +131,8 @@ export async function loadRevisionPatch(
   });
 }
 
-async function readSide(
-  request: RevisionComparison,
+export async function readSide(
+  request: WithLoreViewsFolderRequest,
   path: string,
   signal: AbortSignal
 ) {
@@ -149,16 +153,17 @@ async function readSide(
       const maxBytes = 1024 * 1024;
       if (entry.kind !== LoreNodeType.FILE || entry.size > maxBytes)
         return null;
-      if (!entry.size) return "";
+      if (!entry.size) return inspectText(new ArrayBuffer(0));
       signal.throwIfAborted();
-      const text = await readRevisionFile({
+      const bytes = await readRevisionBytes({
         ...request,
         storeHandleId,
         fileName: path,
         address: entry.address,
         maxBytes,
       });
-      return text?.includes("\0") ? null : text;
+      const snapshot = inspectText(bytes);
+      return snapshot.text.includes("\0") ? null : snapshot;
     }
     return null;
   });
@@ -171,7 +176,7 @@ export async function revisionSides(
 ) {
   const before =
     file.action === LoreFileAction.ADD
-      ? ""
+      ? { text: "", format: "—" }
       : await readSide(
           { ...request, revision: request.parent },
           file.fromPath || file.path,
@@ -180,11 +185,17 @@ export async function revisionSides(
   if (before == null) return null;
   const after =
     file.action === LoreFileAction.DELETE
-      ? ""
+      ? { text: "", format: "—" }
       : await readSide(request, file.path, signal);
   if (after == null) return null;
   signal.throwIfAborted();
-  const changes = diffLines(before, after, {
+  const lines = compareText(before.text, after.text);
+  return lines ? { lines, base: before.format, target: after.format } : null;
+}
+
+export function compareText(before: string, after: string) {
+  const normalize = (text: string) => text.replace(/\r\n?/g, "\n");
+  const changes = diffLines(normalize(before), normalize(after), {
     timeout: 150,
     maxEditLength: 3000,
   });

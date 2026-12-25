@@ -4,9 +4,10 @@
 import { themeVars } from "@epicgames/eds-react";
 import { lineToRoot } from "@renderer/utils/highlight/highlightToHastLines";
 import { toJsxRuntime } from "hast-util-to-jsx-runtime";
-import { Fragment, useMemo } from "react";
+import { Fragment, useMemo, useRef, useState, useLayoutEffect } from "react";
 import { jsx, jsxs } from "react/jsx-runtime";
-import { Virtualizer } from "virtua";
+import { useTranslation } from "react-i18next";
+import { Virtualizer, type VirtualizerHandle } from "virtua";
 
 import type { RowItem } from "@renderer/state/selectors/lastLoadedRepositoryFileTreeSelectedFileSelector";
 
@@ -20,6 +21,20 @@ export function alignLines(lines: Line[]) {
     start = 0,
     end = 0;
   for (const line of lines) {
+    if (typeof line === "string" && line.startsWith("@@")) {
+      const hunk = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line);
+      if (hunk) {
+        left = Number(hunk[1]) - 1;
+        right = Number(hunk[2]) - 1;
+        pairs.push({
+          changed: false,
+          left: { number: 0, line },
+          right: { number: 0, line },
+        });
+        start = end = pairs.length;
+        continue;
+      }
+    }
     const removed =
       typeof line === "string" ? line.startsWith("-") : line.kind === "deleted";
     const added =
@@ -63,7 +78,7 @@ function cellContent(cell?: Cell) {
           userSelect: "none",
         }}
       >
-        {cell.number}
+        {cell.number || ""}
       </span>
       {typeof cell.line === "string"
         ? cell.line
@@ -71,17 +86,93 @@ function cellContent(cell?: Cell) {
     </>
   );
 }
+type DisplayRow = Pair | { hidden: number; start: number };
+export function comparisonRows(
+  pairs: Pair[],
+  split: boolean,
+  fold: boolean,
+  expanded: number[]
+) {
+  const rows: DisplayRow[] = [];
+  const jumps: number[] = [];
+  for (let i = 0; i < pairs.length; ) {
+    const start = i;
+    const changed = pairs[i].changed;
+    while (i < pairs.length && pairs[i].changed === changed) i++;
+    if (changed) {
+      jumps.push(rows.length);
+      if (!split) {
+        for (let j = start; j < i; j++)
+          if (pairs[j].left) rows.push({ left: pairs[j].left, changed: true });
+        for (let j = start; j < i; j++)
+          if (pairs[j].right)
+            rows.push({ right: pairs[j].right, changed: true });
+        continue;
+      }
+    } else if (
+      fold &&
+      (start > 0 || i < pairs.length) &&
+      !expanded.includes(start)
+    ) {
+      const from = start + (start === 0 ? 0 : 3);
+      const to = i - (i === pairs.length ? 0 : 3);
+      if (to - from > 1) {
+        for (let j = start; j < from; j++) rows.push(pairs[j]);
+        rows.push({ hidden: to - from, start });
+        for (let j = to; j < i; j++) rows.push(pairs[j]);
+        continue;
+      }
+    }
+    for (let j = start; j < i; j++) rows.push(pairs[j]);
+  }
+  return { rows, jumps };
+}
+
 export function SplitComparison({
   lines,
   left,
   right,
+  base,
+  target,
 }: {
   lines: Line[];
   left: string;
   right: string;
+  base?: string;
+  target?: string;
 }) {
+  const { t } = useTranslation();
+  const [split, setSplit] = useState(true);
+  const [fold, setFold] = useState(false);
+  const [expanded, setExpanded] = useState<number[]>([]);
+  const [active, setActive] = useState(-1);
+  const ref = useRef<VirtualizerHandle>(null);
   const pairs = useMemo(() => alignLines(lines), [lines]);
+  const { rows, jumps } = useMemo(
+    () => comparisonRows(pairs, split, fold, expanded),
+    [pairs, split, fold, expanded]
+  );
+  const current = active < jumps.length ? active : -1;
+  useLayoutEffect(() => {
+    if (current >= 0)
+      ref.current?.scrollToIndex(jumps[current], { align: "center" });
+  }, [current, jumps]);
+  const move = (delta: number) => {
+    const next =
+      current < 0
+        ? delta > 0
+          ? 0
+          : jumps.length - 1
+        : (current + delta + jumps.length) % jumps.length;
+    if (next === current)
+      ref.current?.scrollToIndex(jumps[next], { align: "center" });
+    else setActive(next);
+  };
   const border = "1px solid " + themeVars.color.border.subtle;
+  const accent = themeVars.color.foreground.accent;
+  const columns = "repeat(2,minmax(0,1fr))";
+  const removed = "rgba(238,65,75,.19)";
+  const added = "rgba(35,181,95,.19)";
   return (
     <div
       css={{
@@ -89,17 +180,101 @@ export function SplitComparison({
         display: "flex",
         flexDirection: "column",
         minHeight: 0,
+        fontSize: 12,
       }}
     >
       <div
         css={{
+          display: "flex",
+          alignItems: "center",
+          gap: 4,
+          padding: "5px 8px",
+          borderBottom: border,
+          flexWrap: "wrap",
+          "& button": {
+            cursor: "pointer",
+            font: "inherit",
+            color: "inherit",
+            border,
+            borderRadius: 5,
+            background: "transparent",
+            padding: "4px 9px",
+            "&:hover:not(:disabled)": {
+              background: themeVars.color.neutral[300],
+            },
+            "&:disabled": { opacity: 0.4, cursor: "default" },
+            "&[aria-pressed=true]": {
+              color: accent,
+              borderColor: accent,
+              background: "rgba(64,154,238,.11)",
+            },
+          },
+        }}
+      >
+        <button
+          type="button"
+          aria-pressed={!split}
+          onClick={() => setSplit(false)}
+        >
+          {t("compare.inline")}
+        </button>
+        <button
+          type="button"
+          aria-pressed={split}
+          onClick={() => setSplit(true)}
+        >
+          {t("compare.split")}
+        </button>
+        <span
+          css={{
+            marginLeft: "auto",
+            fontVariantNumeric: "tabular-nums",
+            padding: "0 6px",
+          }}
+          aria-live="polite"
+        >
+          {jumps.length
+            ? current + 1 + " / " + jumps.length
+            : t("compare.none")}
+        </span>
+        <button
+          type="button"
+          title={t("compare.prev")}
+          aria-label={t("compare.prev")}
+          disabled={!jumps.length}
+          onClick={() => move(-1)}
+        >
+          ↑
+        </button>
+        <button
+          type="button"
+          title={t("compare.next")}
+          aria-label={t("compare.next")}
+          disabled={!jumps.length}
+          onClick={() => move(1)}
+        >
+          ↓
+        </button>
+        <button
+          type="button"
+          disabled={!jumps.length}
+          aria-pressed={fold}
+          onClick={() => {
+            setFold(!fold);
+            setExpanded([]);
+          }}
+        >
+          {t("compare.fold")}
+        </button>
+      </div>
+      <div
+        css={{
           display: "grid",
-          gridTemplateColumns: "1fr 1fr",
-          fontSize: 12,
+          gridTemplateColumns: columns,
           borderBottom: border,
           textAlign: "center",
-          padding: "8px 0",
-          color: themeVars.color.foreground.accent,
+          padding: "6px 0",
+          color: accent,
         }}
       >
         <strong>{left}</strong>
@@ -115,43 +290,101 @@ export function SplitComparison({
           tabSize: 4,
         }}
       >
-        <Virtualizer data={pairs} itemSize={21}>
-          {(pair, index) => (
-            <div
-              key={index}
-              css={{
-                display: "grid",
-                gridTemplateColumns: "repeat(2,minmax(0,1fr))",
-                whiteSpace: "pre-wrap",
-                overflowWrap: "anywhere",
-                minHeight: 21,
-              }}
-            >
+        <Virtualizer ref={ref} data={rows} itemSize={21}>
+          {(pair, index) => {
+            if ("hidden" in pair)
+              return (
+                <button
+                  type="button"
+                  key={index}
+                  css={{
+                    width: "100%",
+                    background: themeVars.color.neutral[200],
+                    border: 0,
+                    color: accent,
+                    cursor: "pointer",
+                    padding: 5,
+                  }}
+                  onClick={() => setExpanded((old) => [...old, pair.start])}
+                >
+                  {t("compare.expand", { count: pair.hidden })}
+                </button>
+              );
+            return (
               <div
+                key={index}
                 css={{
-                  background:
-                    pair.changed && pair.left
-                      ? "rgba(238,65,75,.18)"
+                  display: "grid",
+                  gridTemplateColumns: split ? columns : "minmax(0,1fr)",
+                  whiteSpace: "pre-wrap",
+                  overflowWrap: "anywhere",
+                  minHeight: 21,
+                  boxShadow:
+                    index === jumps[current]
+                      ? "inset 3px 0 " + accent
                       : undefined,
-                  borderRight: border,
                 }}
               >
-                {cellContent(pair.left)}
+                {split ? (
+                  <>
+                    <div
+                      css={{
+                        background:
+                          pair.changed && pair.left ? removed : undefined,
+                        borderRight: border,
+                      }}
+                    >
+                      {cellContent(pair.left)}
+                    </div>
+                    <div
+                      css={{
+                        background:
+                          pair.changed && pair.right ? added : undefined,
+                      }}
+                    >
+                      {cellContent(pair.right)}
+                    </div>
+                  </>
+                ) : (
+                  <div
+                    css={{
+                      background: pair.changed
+                        ? pair.left
+                          ? removed
+                          : added
+                        : undefined,
+                    }}
+                  >
+                    <span css={{ userSelect: "none", paddingLeft: 8 }}>
+                      {pair.changed ? (pair.left ? "−" : "+") : " "}
+                    </span>
+                    {cellContent(pair.right ?? pair.left)}
+                  </div>
+                )}
               </div>
-              <div
-                css={{
-                  background:
-                    pair.changed && pair.right
-                      ? "rgba(35,181,95,.18)"
-                      : undefined,
-                }}
-              >
-                {cellContent(pair.right)}
-              </div>
-            </div>
-          )}
+            );
+          }}
         </Virtualizer>
       </div>
+      <footer
+        css={{
+          display: "grid",
+          gridTemplateColumns: columns,
+          borderTop: border,
+          textAlign: "center",
+          fontSize: 11,
+          userSelect: "text",
+          overflowWrap: "anywhere",
+          color: base && target && base !== target ? accent : undefined,
+        }}
+      >
+        <span css={{ padding: 6, borderRight: border }}>
+          {left} · {base ?? "…"}
+        </span>
+        <span css={{ padding: 6 }}>
+          {right} · {target ?? "—"}
+        </span>
+      </footer>
     </div>
   );
 }

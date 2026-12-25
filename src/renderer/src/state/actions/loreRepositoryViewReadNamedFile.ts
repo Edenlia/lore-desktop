@@ -88,7 +88,13 @@ export const loreRepositoryViewReadNamedFile = createAsyncThunk<
     )
 );
 
-export async function readRevisionFile({
+export async function readRevisionFile(
+  args: Parameters<typeof readRevisionBytes>[0]
+) {
+  return decodeWithBom(await readRevisionBytes(args));
+}
+
+export async function readRevisionBytes({
   repositoryPath,
   repository,
   storeHandleId,
@@ -184,7 +190,5 @@ export async function readRevisionFile({
     combined.set(chunk.bytes, position);
     position += chunk.bytes.length;
   }
-  const content = decodeWithBom(combined.buffer);
-
-  return content;
+  return combined.buffer;
 }

@@ -12,6 +12,7 @@ import {
   buildSubmitFlowUrl,
   matchConflictsFlowPath,
   matchFileBrowserPath,
+  matchRevisionsPath,
   matchSubmitFlowPath,
   safeDecode,
 } from "@renderer/utils/urlHelpers";
@@ -356,10 +357,16 @@ export const filesTreeMiddleware: Middleware = (
         const fileBrowserMatch = matchFileBrowserPath(location.pathname);
         const conflictsFlowMatch = matchConflictsFlowPath(location.pathname);
         const submitFlowMatch = matchSubmitFlowPath(location.pathname);
-        const match = fileBrowserMatch || conflictsFlowMatch || submitFlowMatch;
+        const match =
+          fileBrowserMatch ||
+          conflictsFlowMatch ||
+          submitFlowMatch ||
+          matchRevisionsPath(location.pathname);
 
         if (match) {
-          const path = safeDecode(match.params["*"]) ?? "";
+          const path =
+            safeDecode("*" in match.params ? match.params["*"] : undefined) ??
+            "";
           const pathChunks = path.split("/").reduce<string[]>(
             (acc, curr) => {
               if (curr) {

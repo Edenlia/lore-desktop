@@ -27,7 +27,10 @@ import type { ReactNode } from "react";
 
 // Capture the blocker registered via history.block so the test can invoke it.
 let historyBlocker:
-  | ((tx: { location: { pathname: string }; retry: () => void }) => void)
+  | ((tx: {
+      location: { pathname: string; state?: string };
+      retry: () => void;
+    }) => void)
   | null = null;
 
 vi.mock("@renderer/state/store", () => ({
@@ -294,6 +297,30 @@ describe("SubmitChangesFormConnected draft lifecycle", () => {
     expect(descriptionInput().value).toBe("from redux");
   });
 
+  it.each(["files-browser/tree/main/a.ts", "revisions"])(
+    "keeps the draft while visiting %s",
+    async (page) => {
+      const store = makeLoadedStore();
+      const { unmount } = renderForm(store);
+      recorded = [];
+      act(() => typeSummary("still editing"));
+      const retry = vi.fn();
+      await act(async () => {
+        historyBlocker!({
+          location: { pathname: "/repository/" + REPO_ID + "/" + page },
+          retry,
+        });
+        await vi.runAllTimersAsync();
+      });
+      expect(retry).toHaveBeenCalledOnce();
+      unmount();
+      expect(clearCommitDraftActions()).toHaveLength(0);
+      expect(store.getState().submitFlow.commitDraft[REPO_ID]?.summary).toBe(
+        "still editing"
+      );
+    }
+  );
+
   it("does NOT resurrect the draft when cancel discards the pending debounce before unmount", async () => {
     const store = makeLoadedStore();
     const { unmount } = renderForm(store);
@@ -308,7 +335,10 @@ describe("SubmitChangesFormConnected draft lifecycle", () => {
     expect(historyBlocker).not.toBeNull();
     await act(async () => {
       historyBlocker!({
-        location: { pathname: "/files/repo-draft-discard/main" },
+        location: {
+          pathname: "/repository/" + REPO_ID + "/files-browser/tree/main",
+          state: "cancel-commit",
+        },
         retry: vi.fn(),
       });
       await vi.runAllTimersAsync();

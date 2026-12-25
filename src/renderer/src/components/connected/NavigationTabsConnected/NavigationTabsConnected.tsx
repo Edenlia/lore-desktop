@@ -1,10 +1,16 @@
 // SPDX-FileCopyrightText: 2026 Epic Games, Inc.
 // SPDX-License-Identifier: MIT
 
-import { BranchIcon, CommitIcon, FileIcon } from "@epicgames/eds-react";
+import {
+  BranchIcon,
+  CommitIcon,
+  FileIcon,
+  ClockIcon,
+} from "@epicgames/eds-react";
 import { NavigationTabs } from "@renderer/components/NavigationTabs";
 import { resolveIcon } from "@renderer/components/plugins/iconRegistry";
 import { useAppSelector } from "@renderer/state/hooks";
+import { lastLoadedRepositoryChangesCountSelector } from "@renderer/state/selectors/lastLoadedRepositoryChangesCountSelector";
 import {
   lastLoadedRepositoryBranchNameSelector,
   lastLoadedRepositoryIdSelector,
@@ -12,6 +18,7 @@ import {
 import { useRepositoryTabs } from "@renderer/state/selectors/repositoryTabsSelector";
 import {
   buildBranchesUrl,
+  buildSubmitFlowUrl,
   buildFileBrowserUrl,
   buildRevisionsUrl,
   matchPluginPagePath,
@@ -58,10 +65,10 @@ export const NavigationTabsConnected = () => {
       repoId,
       branchName,
       fileBrowserIcon: <FileIcon size={20} css={iconCss} />,
-      revisionsIcon: <CommitIcon size={20} css={iconCss} />,
+      revisionsIcon: <ClockIcon size={20} css={iconCss} />,
       branchesIcon: <BranchIcon size={20} css={iconCss} />,
-      fileBrowserLabel: t("fileBrowser"),
-      revisionsLabel: t("revisions"),
+      fileBrowserLabel: t("navigation.workspace"),
+      revisionsLabel: t("navigation.history"),
       branchesLabel: t("branches"),
       fileBrowserPath: buildFileBrowserUrl(repoId, branchName),
       revisionsPath: buildRevisionsUrl(repoId),
@@ -96,23 +103,53 @@ export const NavigationTabsConnected = () => {
     navigate(buildBranchesUrl(repoId), { replace: true });
   }, [isOpenPluginDisabled, repoId, navigate]);
 
+  const count = useAppSelector(lastLoadedRepositoryChangesCountSelector);
   const tabsData = useMemo(
     () =>
-      groups.map((group) => ({
-        label: group.label,
-        // The tab navigates to the group's default (first) view.
-        path: group.views[0].path,
-        icon: group.icon,
-        views:
-          group.views.length > 1
-            ? group.views.map((view) => ({
-                label: view.label,
-                path: view.path,
-                description: view.description,
-              }))
-            : undefined,
-      })),
-    [groups]
+      groups
+        .filter((group) => group.id !== "branches")
+        .flatMap((group) => {
+          const branches = groups.find((g) => g.id === "branches");
+          const views =
+            group.id === "revisions" && branches
+              ? [
+                  ...group.views,
+                  ...branches.views.map((v) => ({
+                    ...v,
+                    label:
+                      branches.views.length === 1 ? branches.label : v.label,
+                  })),
+                ]
+              : group.views;
+          const tab = {
+            label: group.label,
+            // The tab navigates to the group's default (first) view.
+            path: group.views[0].path,
+            icon: group.icon,
+            views:
+              views.length > 1
+                ? views.map((view) => ({
+                    label: view.label,
+                    path: view.path,
+                    description: view.description,
+                  }))
+                : undefined,
+          };
+          return group.id === "file-browser"
+            ? [
+                tab,
+                {
+                  label:
+                    t("submit.filesTree.header") +
+                    (count ? " (" + count + ")" : ""),
+                  path: buildSubmitFlowUrl(repoId),
+                  icon: <CommitIcon size={20} css={iconCss} />,
+                  views: undefined,
+                },
+              ]
+            : [tab];
+        }),
+    [groups, count, repoId, t]
   );
 
   return <NavigationTabs tabsData={tabsData} currentPath={location.pathname} />;

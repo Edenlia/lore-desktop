@@ -74,6 +74,9 @@ export const FilesTreeConnected = ({
   // would churn the callback identities the row comparators compare.
   const hashId = useAppSelector(lastLoadedRepositoryRevisionLocalSelector);
   const selectedFilePath = useAppSelector(fileTreeSelectedPathSelector);
+  const historyPath = useAppSelector((state) =>
+    new URLSearchParams(state.router?.location?.search).get("file")
+  );
   const isLoading = useAppSelector((state) => state.branches.isSwitchingBranch);
   const showOutOfView = useAppSelector(
     (state) => state.filesTree.filters.showOutOfView
@@ -400,7 +403,9 @@ export const FilesTreeConnected = ({
         tree={filesTree}
         pagination={pagination}
         onShowMore={onShowMore}
-        selectedFilePath={selectedFilePath}
+        selectedFilePath={
+          selectedFilePath || (historyPath ? "/" + historyPath : "")
+        }
         showOutOfView={showOutOfView}
         scrollElement={scrollElement}
         onFileClick={onFileClick}

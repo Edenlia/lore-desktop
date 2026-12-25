@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: MIT
 
 import { Tag, Text } from "@epicgames/eds-react";
-import { BackToFileBrowserConnected } from "@renderer/components/connected/BackToFileBrowserConnected";
 import { SubmitChangesFormConnected } from "@renderer/components/connected/SubmitChangesFormConnected";
 import { SubmitFlowFilesTreeConnected } from "@renderer/components/connected/SubmitFlowFilesTreeConnected";
 import { SubmitFlowHeaderMenuConnected } from "@renderer/components/connected/SubmitFlowHeaderMenuConnected";
@@ -75,13 +74,6 @@ const filesTreeCtasWrapperStyle: CssProps = {
   boxSizing: "border-box",
 };
 
-const filesTreeHeaderStyle: CssProps = {
-  display: "flex",
-  alignItems: "center",
-  padding: spacing(2, 1),
-  gap: spacing(),
-};
-
 const SUBMIT_FORM_MIN_HEIGHT = 265;
 const SUBMIT_FORM_MAX_HEIGHT = 600;
 
@@ -100,9 +92,6 @@ export const SubmitFlowSidebarConnected = () => {
 
   return (
     <>
-      <div css={filesTreeHeaderStyle}>
-        <BackToFileBrowserConnected checkForConflicts />
-      </div>
       <div css={filesTreeWrapperStyle}>
         <div css={changesHeaderStyle}>
           <div css={changesHeaderLeftSideStyle}>

@@ -60,6 +60,7 @@ import {
 import {
   buildRevisionsUrl,
   matchFileBrowserPath,
+  matchRevisionsPath,
   buildSubmitFlowUrl,
   matchSubmitFlowPath,
 } from "@renderer/utils/urlHelpers";
@@ -498,7 +499,9 @@ export const FilesTreeContextMenuConnected = () => {
                 {nodeType === "file" &&
                   relativePath &&
                   repositoryId &&
-                  matchFileBrowserPath(location?.pathname ?? "") &&
+                  (matchFileBrowserPath(location?.pathname ?? "") ||
+                    matchSubmitFlowPath(location?.pathname ?? "") ||
+                    matchRevisionsPath(location?.pathname ?? "")) &&
                   !isRepositoryMetadataPath(relativePath) && (
                     <Button
                       css={contextMenuItemStyle}

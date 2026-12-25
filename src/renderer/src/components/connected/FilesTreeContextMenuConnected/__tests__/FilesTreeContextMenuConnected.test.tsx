@@ -12,6 +12,7 @@
 import {
   buildFileBrowserUrl,
   buildRevisionsUrl,
+  buildSubmitFlowUrl,
 } from "@renderer/utils/urlHelpers";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { push } from "redux-first-history";
@@ -213,8 +214,12 @@ function setPlatform(platform: string) {
 }
 
 describe("FilesTreeContextMenuConnected — repo-relative path gating", () => {
-  it("opens Revisions with the exact file path, including URL delimiters", () => {
-    setState({ location: { pathname: buildFileBrowserUrl("repo-1", "main") } });
+  it.each([
+    buildFileBrowserUrl("repo-1", "main"),
+    buildSubmitFlowUrl("repo-1"),
+    buildRevisionsUrl("repo-1"),
+  ])("opens file history from %s including URL delimiters", (pathname) => {
+    setState({ location: { pathname } });
     contextTarget.fullPath = "/repo/src/foo #1&2.txt";
     render(<FilesTreeContextMenuConnected />);
     fireEvent.click(buttonFor("filesTree.contextMenu.history")!);

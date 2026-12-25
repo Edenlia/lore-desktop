@@ -85,7 +85,9 @@ export const CancelFlowButtonConnected = memo(() => {
     // user confirms the "Cancel Commit" dialog; clearing eagerly would unstage
     // the sidebar selection before they confirm.
     if (branchName) {
-      dispatch(push(buildFileBrowserUrl(repositoryId, branchName)));
+      dispatch(
+        push(buildFileBrowserUrl(repositoryId, branchName), "cancel-commit")
+      );
     }
   }, [
     dispatch,

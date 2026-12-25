@@ -41,6 +41,9 @@ import { STABLE_EMPTY_OBJECT } from "@renderer/utils/stableReferences";
 import {
   buildRevisionsUrl,
   matchSubmitFlowPath,
+  matchFileBrowserPath,
+  matchRevisionsPath,
+  safeDecode,
 } from "@renderer/utils/urlHelpers";
 import { findStagedTopLevelDeletedFolders } from "@renderer/utils/viewEmptiedDirectories";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -217,6 +220,13 @@ export const SubmitChangesFormConnected = () => {
       if (
         allowNextNavigationRef.current ||
         matchSubmitFlowPath(tx.location.pathname) ||
+        (tx.location.state !== "cancel-commit" &&
+          safeDecode(
+            (
+              matchFileBrowserPath(tx.location.pathname) ??
+              matchRevisionsPath(tx.location.pathname)
+            )?.params.repositoryId
+          ) === repositoryId) ||
         store.getState().revisions.committingRepositoryId === repositoryId
       ) {
         unblock();

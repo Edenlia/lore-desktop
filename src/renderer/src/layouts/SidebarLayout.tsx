@@ -14,6 +14,7 @@ import type { PropsWithChildren, ReactNode } from "react";
 
 export interface ISidebarLayoutProps {
   sidebar: React.ReactNode;
+  nested?: boolean;
   contentHeader?: ReactNode;
 }
 
@@ -59,6 +60,7 @@ const contentScrollStyle: CssProps = {
 
 export const SidebarLayout = ({
   children,
+  nested = false,
   sidebar,
   contentHeader,
 }: PropsWithChildren<ISidebarLayoutProps>) => {
@@ -69,13 +71,19 @@ export const SidebarLayout = ({
     edge: "end",
     min: SIDEBAR_MIN_WIDTH,
     max: SIDEBAR_MAX_WIDTH,
-    settingKey: "fileBrowserSidebarWidth",
-    initialSize: appSettings.fileBrowserSidebarWidth,
+    settingKey: nested ? undefined : "fileBrowserSidebarWidth",
+    initialSize: nested ? undefined : appSettings.fileBrowserSidebarWidth,
   });
 
   return (
     <>
-      <div ref={sidebarRef} css={sidebarStyle}>
+      <div
+        ref={sidebarRef}
+        css={[
+          sidebarStyle,
+          nested && { width: "clamp(260px, 25vw, 490px)", minWidth: 220 },
+        ]}
+      >
         {sidebar}
       </div>
       <div css={contentWrapperStyle}>
@@ -87,7 +95,11 @@ export const SidebarLayout = ({
       </div>
       <div css={contentStyle} data-testid="sidebar-layout-content">
         {/* content.header slot — children is the host default */}
-        <OverridableSlot tag="content.header">{contentHeader}</OverridableSlot>
+        {!nested && (
+          <OverridableSlot tag="content.header">
+            {contentHeader}
+          </OverridableSlot>
+        )}
         <div css={contentScrollStyle}>
           <Suspense
             fallback={

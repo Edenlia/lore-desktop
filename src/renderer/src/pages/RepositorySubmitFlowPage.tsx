@@ -21,8 +21,8 @@ export const RepositorySubmitFlowPage = () => {
           </div>
         }
       >
-        <SidebarLayout sidebar={<SubmitFlowSidebarConnected />}>
-          <FilesTreeFileConnected />
+        <SidebarLayout nested sidebar={<SubmitFlowSidebarConnected />}>
+          <FilesTreeFileConnected compare />
         </SidebarLayout>
       </Suspense>
     </div>

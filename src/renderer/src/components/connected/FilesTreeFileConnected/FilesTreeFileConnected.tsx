@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import {
+  Button,
   CodeIcon,
   FileIcon,
   ProgressIndicator,
@@ -23,6 +24,7 @@ import {
   MAX_MARKDOWN_PREVIEW_CHARS,
 } from "@renderer/components/FilesTreeMarkdownFile";
 import { FilesTreeTextFile } from "@renderer/components/FilesTreeTextFile";
+import { SplitComparison } from "@renderer/components/SplitComparison";
 import { getActiveOperation } from "@renderer/observability/activeOperations";
 import { useFirstVisible } from "@renderer/observability/useFirstVisible";
 import {
@@ -159,10 +161,15 @@ const contentBoxStyle: CssProps = {
 
 export interface IFilesTreeFileConnectedProps {
   resolveConflicts?: boolean;
+  compare?: boolean;
 }
 
 export const FilesTreeFileConnected = memo(
-  ({ resolveConflicts = false }: IFilesTreeFileConnectedProps) => {
+  ({
+    resolveConflicts = false,
+    compare = false,
+  }: IFilesTreeFileConnectedProps) => {
+    const [split, setSplit] = useState(true);
     const frameContentRef = useRef<HTMLDivElement>(null);
     const { t } = useTranslation();
     const dispatch = useAppDispatch();
@@ -557,7 +564,23 @@ export const FilesTreeFileConnected = memo(
       !resolveConflicts &&
       (!!resolvedSide || storedResolution === ConflictResolutionSide.MANUAL);
 
-    if (isImageFile) {
+    const canCompare =
+      compare &&
+      !hasConflict &&
+      !isImageFile &&
+      file &&
+      !file.isBinary &&
+      file.rows.length > 0;
+    if (canCompare && split) {
+      content = (
+        <SplitComparison
+          key={filePath}
+          lines={file.rows}
+          left={t("compare.base")}
+          right={t("compare.local")}
+        />
+      );
+    } else if (isImageFile) {
       isImageView = true;
       if (hasConflict && fileBinaryConflict) {
         if (isResolved) {
@@ -751,10 +774,18 @@ export const FilesTreeFileConnected = memo(
         ) : (
           <div css={frameStyle}>
             <div css={frameHeaderStyle}>
+              {canCompare && (
+                <Button
+                  variant="ghost"
+                  onClick={() => setSplit((value) => !value)}
+                >
+                  {t(split ? "compare.inline" : "compare.split")}
+                </Button>
+              )}
               {isImageView && (
                 <Text variant="uiMD">{filePath?.split("/").pop()}</Text>
               )}
-              {isMarkdown && (
+              {isMarkdown && !(canCompare && split) && (
                 <SegmentedControl
                   value={noPreciseExtension ? FileViewMode.RENDERED : viewMode}
                   onChange={setViewMode}

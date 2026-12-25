@@ -4,7 +4,6 @@
 import { Text, themeVars } from "@epicgames/eds-react";
 import { FilesTreeConnected } from "@renderer/components/connected/FilesTreeConnected";
 import { FilesTreeCtasConnected } from "@renderer/components/connected/FilesTreeCtasConnected";
-import { FilesTreeFileConnected } from "@renderer/components/connected/FilesTreeFileConnected";
 import { FilesTreeHeaderConnected } from "@renderer/components/connected/FilesTreeHeaderConnected";
 import { FilesTreeOutOfViewBannerConnected } from "@renderer/components/connected/FilesTreeOutOfViewBannerConnected";
 import { ScanRepositoryBannerConnected } from "@renderer/components/connected/ScanRepositoryBannerConnected";
@@ -15,6 +14,7 @@ import { spacing } from "@renderer/theme/spacing";
 import { centeredBoxStyle } from "@renderer/theme/styles";
 import { Suspense, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Outlet } from "react-router-dom";
 
 import type { CssProps } from "@renderer/theme/styles";
 
@@ -90,7 +90,7 @@ export const RepositoryFilesBrowserPage = () => {
             </>
           }
         >
-          <FilesTreeFileConnected />
+          <Outlet />
         </SidebarLayout>
       </Suspense>
     </div>

@@ -42,7 +42,6 @@ import { useTranslation } from "react-i18next";
 import { push } from "redux-first-history";
 
 import { FilesTree } from "../../FilesTree";
-import { FilesTreeContextMenuConnected } from "../FilesTreeContextMenuConnected";
 
 import type { LinkProps } from "@epicgames/eds-react";
 import type { AppDispatch } from "@renderer/state/store";
@@ -439,7 +438,6 @@ export const SubmitFlowFilesTreeConnected = ({
         selectionDisabled={isCommitting}
         expandedByDefault
       />
-      <FilesTreeContextMenuConnected />
     </>
   );
 };

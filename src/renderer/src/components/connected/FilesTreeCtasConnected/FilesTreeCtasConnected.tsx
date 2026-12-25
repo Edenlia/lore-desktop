@@ -5,13 +5,8 @@ import { useAppSelector } from "@renderer/state/hooks";
 import { lastLoadedRepositoryHasConflictsSelector } from "@renderer/state/selectors/lastLoadedRepositoryHasConflictsSelector";
 
 import { ConflictsFlowButtonConnected } from "../ConflictsFlowButtonConnected";
-import { SubmitFlowButtonConnected } from "../SubmitFlowButtonConnected";
 
 export const FilesTreeCtasConnected = () => {
   const hasConflicts = useAppSelector(lastLoadedRepositoryHasConflictsSelector);
-  return hasConflicts ? (
-    <ConflictsFlowButtonConnected />
-  ) : (
-    <SubmitFlowButtonConnected />
-  );
+  return hasConflicts ? <ConflictsFlowButtonConnected /> : null;
 };

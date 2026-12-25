@@ -16,6 +16,7 @@ import {
   buildBranchesUrl,
   buildFileBrowserUrl,
   buildRevisionsUrl,
+  buildSubmitFlowUrl,
 } from "@renderer/utils/urlHelpers";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { I18nextProvider } from "react-i18next";
@@ -110,20 +111,27 @@ afterEach(() => {
 });
 
 describe("NavigationTabsConnected — during a branch switch", () => {
-  it("f26911-2: clicking the Revisions tab navigates straight away", () => {
+  it("exposes Changes alongside Workspace and History and moves Branches out of the top level", () => {
+    setupDuringSwitch();
+    expect(screen.queryByText("Branches")).toBeNull();
+    clickTab("Changes");
+    expect(pathname()).toBe(withoutTrailingSlash(buildSubmitFlowUrl(REPO)));
+  });
+
+  it("f26911-2: clicking the History tab navigates straight away", () => {
     const store = setupDuringSwitch();
     expect(store.getState().branches.isSwitchingBranch).toBe(true);
 
-    clickTab("Revisions");
+    clickTab("History");
 
     expect(pathname()).toBe(withoutTrailingSlash(buildRevisionsUrl(REPO)));
   });
 
-  it("f26911-2: clicking the File Browser tab navigates straight away", () => {
+  it("f26911-2: clicking the Workspace tab navigates straight away", () => {
     const store = setupDuringSwitch();
     expect(store.getState().branches.isSwitchingBranch).toBe(true);
 
-    clickTab("File Browser");
+    clickTab("Workspace");
 
     expect(pathname()).toBe(
       withoutTrailingSlash(buildFileBrowserUrl(REPO, "main"))

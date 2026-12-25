@@ -6,6 +6,7 @@ import "@epicgames/epic-typeface-recursive";
 import config from "@shared/config";
 import { Route, Routes } from "react-router-dom";
 
+import { FilesTreeFileConnected } from "./components/connected/FilesTreeFileConnected";
 import { NewBranchFormConnected } from "./components/connected/NewBranchFormConnected";
 import { PluginPageRoute } from "./components/plugins/PluginPageRoute";
 import { RepositoriesLayout } from "./layouts/RepositoriesLayout";
@@ -39,33 +40,35 @@ export const App = () => {
           path={config.paths.frontend.repository}
           element={<RepositoryRouteLayout />}
         >
-          <Route
-            path={getRelativePath(
-              config.paths.frontend.repositoryFilesBrowser,
-              config.paths.frontend.repository
-            )}
-            element={<RepositoryFilesBrowserPage />}
-          />
-          <Route
-            path={getRelativePath(
-              config.paths.frontend.repositorySubmitFlow,
-              config.paths.frontend.repository
-            )}
-            element={<RepositorySubmitFlowPage />}
-          />
+          <Route element={<RepositoryFilesBrowserPage />}>
+            <Route
+              path={getRelativePath(
+                config.paths.frontend.repositoryFilesBrowser,
+                config.paths.frontend.repository
+              )}
+              element={<FilesTreeFileConnected />}
+            />
+            <Route
+              path={getRelativePath(
+                config.paths.frontend.repositorySubmitFlow,
+                config.paths.frontend.repository
+              )}
+              element={<RepositorySubmitFlowPage />}
+            />
+            <Route
+              path={getRelativePath(
+                config.paths.frontend.repositoryRevisions,
+                config.paths.frontend.repository
+              )}
+              element={<RepositoryRevisionsPage />}
+            />
+          </Route>
           <Route
             path={getRelativePath(
               config.paths.frontend.repositoryConflicts,
               config.paths.frontend.repository
             )}
             element={<RepositoryConflictsPage />}
-          />
-          <Route
-            path={getRelativePath(
-              config.paths.frontend.repositoryRevisions,
-              config.paths.frontend.repository
-            )}
-            element={<RepositoryRevisionsPage />}
           />
           <Route
             path={getRelativePath(
